@@ -1,10 +1,9 @@
 import { ImageResponse } from "next/og";
 import { supabase } from "@/lib/supabaseClient";
-import { effectivePrice, isOnSale, salePercent } from "@/lib/sale";
 
-// فیس بک / واٹس ایپ کے لیے کتاب کی شیئر تصویر (1200×630): پوری سرورق تصویر، صاف اور بغیر کٹے
-// پتہ: /api/og?id=کتاب_کا_نمبر
-export const revalidate = 86400;
+// کئی کتابوں کی مشترکہ شیئر تصویر (1200×630): زیادہ سے زیادہ 4 سرورق پورے اور صاف
+// پتہ: /api/og-multi?ids=1,2,3,4&n=کل_تعداد&p=رعایت_فیصد
+export const revalidate = 3600;
 
 const W = 1200;
 const H = 630;
@@ -23,16 +22,27 @@ async function coverDataUri(url: string): Promise<string | null> {
 }
 
 export async function GET(req: Request) {
-  const id = Number(new URL(req.url).searchParams.get("id"));
-  let book: any = null;
-  if (Number.isFinite(id) && id > 0) {
-    const { data } = await supabase.from("books_public").select("*").eq("id", id).limit(1);
-    book = data && data[0] ? data[0] : null;
-  }
+  const sp = new URL(req.url).searchParams;
+  const ids = (sp.get("ids") || "")
+    .split(",")
+    .map((x) => Number(x))
+    .filter((x) => Number.isFinite(x) && x > 0)
+    .slice(0, 4);
+  const total = Math.max(ids.length, Math.min(500, Number(sp.get("n")) || ids.length));
+  const pct = (sp.get("p") || "").replace(/[^0-9\-]/g, "").slice(0, 7);
+  const plain = sp.get("plain") === "1"; // صرف سرورق، سفید پس منظر، کوئی لکھائی نہیں
 
-  const cover = book?.image_url ? await coverDataUri(book.image_url) : null;
-  const price = book && Number(book.price) > 0 ? Number(book.price) : 0;
-  const sale = book ? isOnSale(book) : false;
+  let covers: (string | null)[] = [];
+  if (ids.length > 0) {
+    const { data } = await supabase.from("books_public").select("id,image_url").in("id", ids);
+    const byId = new Map<number, string | null>((data || []).map((b: any) => [Number(b.id), b.image_url || null]));
+    covers = await Promise.all(ids.map(async (id) => (byId.get(id) ? await coverDataUri(String(byId.get(id))) : null)));
+  }
+  const k = Math.max(1, covers.length);
+  const gap = 24;
+  const padX = 60;
+  const boxW = Math.floor((W - padX * 2 - gap * (k - 1)) / k);
+  const boxH = plain ? 540 : 360;
 
   return new ImageResponse(
     (
@@ -41,73 +51,74 @@ export async function GET(req: Request) {
           width: W,
           height: H,
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "linear-gradient(135deg, #0a2f2c 0%, #0f5750 60%, #14706a 100%)",
+          flexDirection: "column",
+          background: plain ? "#ffffff" : "linear-gradient(135deg, #0a2f2c 0%, #0f5750 60%, #14706a 100%)",
           color: "#ffffff",
-          padding: "0 70px",
+          padding: plain ? `20px ${padX}px` : `34px ${padX}px 30px`,
+          justifyContent: plain ? "center" : "flex-start",
         }}
       >
-        {/* سرورق: پوری تصویر، contain */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 430,
-            height: 560,
-            background: "#f6f1e3",
-            borderRadius: 26,
-            padding: 16,
-            boxShadow: "0 24px 60px rgba(0,0,0,0.45)",
-          }}
-        >
-          {cover ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={cover} width={398} height={528} style={{ objectFit: "contain" }} alt="" />
-          ) : (
-            <div style={{ display: "flex", fontSize: 64, color: "#0f5750", fontWeight: 800 }}>BOOK</div>
-          )}
-        </div>
-
-        {/* دائیں طرف معلومات (لاطینی حروف، تاکہ ہر جگہ درست نظر آئے) */}
-        <div style={{ display: "flex", flexDirection: "column", marginLeft: 70, flex: 1 }}>
-          <div style={{ display: "flex", fontSize: 26, letterSpacing: 6, color: "#e6c878", fontWeight: 700 }}>
-            MAKTABA AL-ZAHRA
+        {!plain && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", fontSize: 30, letterSpacing: 7, color: "#e6c878", fontWeight: 700 }}>MAKTABA AL-ZAHRA</div>
+            <div style={{ display: "flex", fontSize: 22, color: "#bfe3dc", marginTop: 6 }}>Islamic Books • Faisalabad</div>
           </div>
-          <div style={{ display: "flex", fontSize: 24, color: "#bfe3dc", marginTop: 8 }}>Islamic Books • Faisalabad</div>
-          <div style={{ display: "flex", width: 90, height: 5, background: "#e6c878", borderRadius: 3, marginTop: 28, marginBottom: 28 }} />
-
-          {price > 0 && (
-            <div style={{ display: "flex", flexDirection: "column" }}>
-              {sale && (
-                <div style={{ display: "flex", alignItems: "center" }}>
-                  <div style={{ display: "flex", background: "#e11d48", color: "#fff", fontSize: 30, fontWeight: 800, padding: "6px 20px", borderRadius: 999 }}>
-                    {`-${salePercent(book)}% OFF`}
-                  </div>
-                  <div style={{ display: "flex", fontSize: 30, color: "#9fc9c1", marginLeft: 18, textDecoration: "line-through" }}>
-                    {`Rs ${price.toLocaleString("en-US")}`}
-                  </div>
-                </div>
-              )}
-              <div style={{ display: "flex", fontSize: 92, fontWeight: 800, marginTop: sale ? 10 : 0, color: sale ? "#fde68a" : "#ffffff" }}>
-                {`Rs ${(sale ? effectivePrice(book) : price).toLocaleString("en-US")}`}
-              </div>
+          {pct ? (
+            <div style={{ display: "flex", background: "#e11d48", color: "#fff", fontSize: 40, fontWeight: 800, padding: "10px 30px", borderRadius: 999 }}>
+              {pct.includes("-") ? `SALE ${pct.replace("-", "–")}% OFF` : `SALE ${pct}% OFF`}
+            </div>
+          ) : (
+            <div style={{ display: "flex", background: "#e6c878", color: "#3b2d07", fontSize: 34, fontWeight: 800, padding: "10px 30px", borderRadius: 999 }}>
+              SELECTED BOOKS
             </div>
           )}
-
-          <div style={{ display: "flex", flexDirection: "column", marginTop: 34, fontSize: 28, color: "#d7efe9" }}>
-            <div style={{ display: "flex" }}>Delivery all over Pakistan</div>
-            <div style={{ display: "flex", marginTop: 10 }}>WhatsApp: 0305 5232889</div>
-          </div>
-          <div style={{ display: "flex", marginTop: 26, fontSize: 22, color: "#9fc9c1" }}>maktaba-al-zahra-books.vercel.app</div>
         </div>
+
+        )}
+
+        {/* سرورق */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", marginTop: plain ? 0 : 26 }}>
+          {covers.map((c, i) => (
+            <div
+              key={i}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: boxW,
+                height: boxH + 24,
+                background: plain ? "#ffffff" : "#f6f1e3",
+                borderRadius: 22,
+                padding: 12,
+                marginLeft: i === 0 ? 0 : gap,
+                boxShadow: plain ? "none" : "0 18px 44px rgba(0,0,0,0.4)",
+              }}
+            >
+              {c ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={c} width={boxW - 24} height={boxH} style={{ objectFit: "contain" }} alt="" />
+              ) : (
+                <div style={{ display: "flex", fontSize: 44, color: "#0f5750", fontWeight: 800 }}>BOOK</div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {!plain && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 26 }}>
+          <div style={{ display: "flex", fontSize: 34, fontWeight: 800, color: "#fde68a" }}>
+            {total > 1 ? `${total} Books` : "1 Book"}
+          </div>
+          <div style={{ display: "flex", fontSize: 24, color: "#d7efe9" }}>Delivery all over Pakistan  •  WhatsApp 0305 5232889</div>
+        </div>
+        )}
       </div>
     ),
     {
       width: W,
       height: H,
-      headers: { "Cache-Control": "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800" },
+      headers: { "Cache-Control": "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400" },
     }
   );
 }

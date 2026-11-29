@@ -1241,7 +1241,7 @@ function BooksPageInner() {
 
   // سیل لگانا / ختم کرنا
   // فیس بک / واٹس ایپ کے لیے تیار اردو پوسٹ (ڈائیلاگ میں دیکھیں، بدلیں، کاپی کریں)
-  const [fbPost, setFbPost] = useState<{ book: Book | null; count?: number; text: string; link: string; linkLine: string; img?: string } | null>(null);
+  const [fbPost, setFbPost] = useState<{ book: Book | null; count?: number; text: string; link: string; linkLine: string; waLine: string; img?: string } | null>(null);
   const [fbCopied, setFbCopied] = useState(false);
   const [fbNote, setFbNote] = useState("");
   const [fbStep, setFbStep] = useState<0 | 1>(0);
@@ -1257,7 +1257,7 @@ function BooksPageInner() {
     fetch(src)
       .then((r) => r.blob())
       .then((b) => {
-        if (!dead) setFbFile(new File([b], "maktaba-post.png", { type: b.type || "image/png" }));
+        if (!dead) setFbFile(new File([b], `maktaba-post.${(b.type || "").includes("png") ? "png" : "jpg"}`, { type: b.type || "image/jpeg" }));
       })
       .catch(() => {
         if (!dead) setFbFile(null);
@@ -1288,7 +1288,8 @@ function BooksPageInner() {
     }
     lines.push(sep);
     lines.push("🚚 پورے پاکستان میں ڈلیوری");
-    lines.push("📲 واٹس ایپ پر آرڈر: 0305-5232889");
+    lines.push("📲 واٹس ایپ پر آرڈر:");
+    lines.push("\u200E03055232889\u200E");
     lines.push(sep);
     lines.push("🏛️ مکتبہ الزھراء، فیصل آباد");
     lines.push("اسلامی کتب کا معتبر مرکز");
@@ -1298,7 +1299,7 @@ function BooksPageInner() {
     setFbCopied(false);
     setFbNote("");
     setFbStep(0);
-    setFbPost({ book: b, text: lines.join("\n"), link, linkLine: `🛒 ویب سائٹ سے آرڈر:\n${link}`, img: `/api/og?id=${b.id}` });
+    setFbPost({ book: b, text: lines.join("\n"), link, linkLine: `🛒 ویب سائٹ سے آرڈر:\n${link}`, waLine: `📲 کلک کر کے واٹس ایپ پر آرڈر کریں:\nhttps://wa.me/923055232889?text=${encodeURIComponent(`السلام علیکم، مجھے یہ کتاب چاہیے: ${b.title}`)}`, img: (b.image_url as string) || undefined });
   };
   // کئی کتابوں (یا ایک مصنف کی کتابوں) کی ایک ہی مشترکہ پوسٹ
   const openFbGroupPost = (ids: number[]) => {
@@ -1331,7 +1332,8 @@ function BooksPageInner() {
     if (list.length > MAX) lines.push(`... اور مزید ${list.length - MAX} کتب`);
     lines.push(sep);
     lines.push("🚚 پورے پاکستان میں ڈلیوری");
-    lines.push("📲 واٹس ایپ پر آرڈر: 0305-5232889");
+    lines.push("📲 واٹس ایپ پر آرڈر:");
+    lines.push("\u200E03055232889\u200E");
     const link = oneAuthor ? `${SITE_URL}/shop?author=${encodeURIComponent(oneAuthor)}` : `${SITE_URL}/shop`;
     lines.push(sep);
     lines.push("🏛️ مکتبہ الزھراء، فیصل آباد");
@@ -1343,8 +1345,8 @@ function BooksPageInner() {
     setFbStep(0);
     const pcts2 = onSale.map((b) => salePercent(b));
     const pctText = pcts2.length === 0 ? "" : Math.min(...pcts2) === Math.max(...pcts2) ? String(Math.max(...pcts2)) : `${Math.min(...pcts2)}-${Math.max(...pcts2)}`;
-    const img = `/api/og-multi?ids=${list.slice(0, 4).map((b) => b.id).join(",")}&n=${list.length}${pctText ? `&p=${pctText}` : ""}`;
-    setFbPost({ book: list.length === 1 ? list[0] : null, count: list.length, text: lines.join("\n"), link, linkLine: `🛒 تمام کتب یہاں دیکھیں:\n${link}`, img });
+    const img = `/api/og-multi?ids=${list.slice(0, 4).map((b) => b.id).join(",")}&n=${list.length}${pctText ? `&p=${pctText}` : ""}&plain=1`;
+    setFbPost({ book: list.length === 1 ? list[0] : null, count: list.length, text: lines.join("\n"), link, linkLine: `🛒 تمام کتب یہاں دیکھیں:\n${link}`, waLine: `📲 کلک کر کے واٹس ایپ پر آرڈر کریں:\nhttps://wa.me/923055232889?text=${encodeURIComponent("السلام علیکم، مجھے ان کتابوں کے بارے میں معلومات چاہیے")}`, img });
   };
   const toggleFbLink = (on: boolean) => {
     if (!fbPost) return;
@@ -1353,10 +1355,24 @@ function BooksPageInner() {
     if (on && !has) {
       const ls = t.split("\n");
       const i = ls.findIndex((l) => l.startsWith("📲"));
-      ls.splice(i >= 0 ? i + 1 : ls.length, 0, fbPost.linkLine);
+      ls.splice(i >= 0 ? i + 2 : ls.length, 0, fbPost.linkLine);
       t = ls.join("\n");
     } else if (!on && has) {
       t = t.replace(`${fbPost.linkLine}\n`, "").replace(fbPost.linkLine, "");
+    }
+    setFbPost({ ...fbPost, text: t });
+  };
+  const toggleFbWa = (on: boolean) => {
+    if (!fbPost) return;
+    const has = fbPost.text.includes(fbPost.waLine);
+    let t = fbPost.text;
+    if (on && !has) {
+      const ls = t.split("\n");
+      const i = ls.findIndex((l) => l.startsWith("📲"));
+      ls.splice(i >= 0 ? i + 2 : ls.length, 0, fbPost.waLine);
+      t = ls.join("\n");
+    } else if (!on && has) {
+      t = t.replace(`${fbPost.waLine}\n`, "").replace(fbPost.waLine, "");
     }
     setFbPost({ ...fbPost, text: t });
   };
@@ -1364,12 +1380,21 @@ function BooksPageInner() {
     setFbNote(msg);
     setTimeout(() => setFbNote(""), 3500);
   };
+  const toPngBlob = async (blob: Blob): Promise<Blob> => {
+    if (blob.type === "image/png") return blob;
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement("canvas");
+    c.width = bmp.width;
+    c.height = bmp.height;
+    c.getContext("2d")?.drawImage(bmp, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("png"))), "image/png"));
+  };
   const copyFbImage = async () => {
     if (!fbPost?.img) return;
     try {
       const res = await fetch(fbPost.img);
-      const blob = await res.blob();
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+      const blob = await toPngBlob(await res.blob());
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       flashFbNote("✓ تصویر کاپی ہو گئی، فیس بک کے پوسٹ باکس میں Ctrl+V دبائیں");
     } catch {
       window.open(fbPost.img, "_blank");
@@ -1382,8 +1407,8 @@ function BooksPageInner() {
     if (fbStep === 0 && fbPost.img) {
       try {
         const res = await fetch(fbPost.img);
-        const blob = await res.blob();
-        await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+        const blob = await toPngBlob(await res.blob());
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
         setFbStep(1);
         flashFbNote("✓ تصویر کاپی ہو گئی۔ فیس بک کے پوسٹ باکس میں paste کریں، پھر یہی بٹن دوبارہ دبا کر متن کاپی کریں۔");
         return;
@@ -2798,6 +2823,15 @@ ${itemsList}
                     className="w-3.5 h-3.5 mt-0.5 rounded text-blue-600"
                   />
                   <span>پوسٹ کی تحریر میں لنک بھی شامل کریں (فیس بک مہینے میں صرف دو لنک والی پوسٹیں دیتی ہے، اس لیے عام طور پر بند رکھیں)</span>
+                </label>
+                <label className="mb-2 flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer leading-relaxed">
+                  <input
+                    type="checkbox"
+                    checked={fbPost.text.includes(fbPost.waLine)}
+                    onChange={(e) => toggleFbWa(e.target.checked)}
+                    className="w-3.5 h-3.5 mt-0.5 rounded text-emerald-600"
+                  />
+                  <span>واٹس ایپ کا کلک ہونے والا لنک بھی شامل کریں (کلک کرتے ہی واٹس ایپ کھل کر کتاب کا نام لکھ دیتا ہے؛ یہ بھی لنک شمار ہو سکتا ہے)</span>
                 </label>
                 <textarea
                   value={fbPost.text}
