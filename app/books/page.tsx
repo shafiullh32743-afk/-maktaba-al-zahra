@@ -1244,6 +1244,28 @@ function BooksPageInner() {
   const [fbPost, setFbPost] = useState<{ book: Book | null; count?: number; text: string; link: string; linkLine: string; img?: string } | null>(null);
   const [fbCopied, setFbCopied] = useState(false);
   const [fbNote, setFbNote] = useState("");
+  const [fbStep, setFbStep] = useState<0 | 1>(0);
+  const [fbFile, setFbFile] = useState<File | null>(null);
+  // تصویر پہلے سے تیار رکھیں تاکہ موبائل پر شیئر کا بٹن فوراً چلے
+  useEffect(() => {
+    const src = fbPost?.img;
+    if (!src) {
+      setFbFile(null);
+      return;
+    }
+    let dead = false;
+    fetch(src)
+      .then((r) => r.blob())
+      .then((b) => {
+        if (!dead) setFbFile(new File([b], "maktaba-post.png", { type: b.type || "image/png" }));
+      })
+      .catch(() => {
+        if (!dead) setFbFile(null);
+      });
+    return () => {
+      dead = true;
+    };
+  }, [fbPost?.img]);
   const openFbPost = (b: Book) => {
     const slug = (b as { slug?: string | null }).slug;
     const link = `${SITE_URL}/books/${slug || encodeURIComponent(b.title)}`;
@@ -1275,6 +1297,7 @@ function BooksPageInner() {
     lines.push(`#مکتبہ_الزھراء #اسلامی_کتب${tag}`);
     setFbCopied(false);
     setFbNote("");
+    setFbStep(0);
     setFbPost({ book: b, text: lines.join("\n"), link, linkLine: `🛒 ویب سائٹ سے آرڈر:\n${link}`, img: `/api/og?id=${b.id}` });
   };
   // کئی کتابوں (یا ایک مصنف کی کتابوں) کی ایک ہی مشترکہ پوسٹ
@@ -1317,6 +1340,7 @@ function BooksPageInner() {
     lines.push(`#مکتبہ_الزھراء #اسلامی_کتب${oneAuthor ? " #" + oneAuthor.replace(/[\s\-،,]+/g, "_") : ""}`);
     setFbCopied(false);
     setFbNote("");
+    setFbStep(0);
     const pcts2 = onSale.map((b) => salePercent(b));
     const pctText = pcts2.length === 0 ? "" : Math.min(...pcts2) === Math.max(...pcts2) ? String(Math.max(...pcts2)) : `${Math.min(...pcts2)}-${Math.max(...pcts2)}`;
     const img = `/api/og-multi?ids=${list.slice(0, 4).map((b) => b.id).join(",")}&n=${list.length}${pctText ? `&p=${pctText}` : ""}`;
@@ -1352,40 +1376,43 @@ function BooksPageInner() {
       flashFbNote("تصویر کاپی نہیں ہو سکی۔ نئے ٹیب میں کھل گئی ہے، اس پر دایاں کلک کر کے محفوظ کریں");
     }
   };
-  // ایک ہی کلک میں: متن کاپی + تصویر فون/کمپیوٹر میں محفوظ (فیس بک میں اکٹھا paste ممکن نہیں ہوتا)
+  // ایک ہی بٹن، دو مرحلے: پہلے تصویر کاپی، پھر وہی بٹن دوبارہ دبانے پر متن کاپی (گیلری میں کچھ محفوظ نہیں ہوتا)
   const copyFbBoth = async () => {
     if (!fbPost) return;
-    await copyFbText();
-    if (!fbPost.img) return;
-    try {
-      const res = await fetch(fbPost.img);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "maktaba-post.png";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-      flashFbNote("✓ متن کاپی ہو گیا اور تصویر محفوظ ہو گئی (Downloads میں maktaba-post.png)۔ فیس بک میں متن Ctrl+V سے ڈالیں، پھر 'تصویر/ویڈیو' دبا کر یہی تصویر چن لیں۔");
-    } catch {
-      window.open(fbPost.img, "_blank");
-      flashFbNote("متن کاپی ہو گیا۔ تصویر نئے ٹیب میں کھل گئی ہے، اس پر دایاں کلک کر کے محفوظ کریں۔");
+    if (fbStep === 0 && fbPost.img) {
+      try {
+        const res = await fetch(fbPost.img);
+        const blob = await res.blob();
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+        setFbStep(1);
+        flashFbNote("✓ تصویر کاپی ہو گئی۔ فیس بک کے پوسٹ باکس میں paste کریں، پھر یہی بٹن دوبارہ دبا کر متن کاپی کریں۔");
+        return;
+      } catch {
+        flashFbNote("اس براؤزر میں تصویر کاپی نہیں ہو سکی۔ نیچے '📲 فیس بک پر بھیجیں' آزمائیں، یا متن کاپی کر لیں۔");
+      }
     }
+    await copyFbText();
+    setFbStep(0);
+    flashFbNote("✓ متن کاپی ہو گیا۔ اب پوسٹ باکس میں متن paste کریں۔");
   };
-  // موبائل پر: فون کے شیئر مینو سے تصویر اور متن ایک ساتھ
+  // موبائل: فون کے شیئر مینو سے تصویر (گیلری میں محفوظ کیے بغیر) فیس بک ایپ کو بھیجیں؛ متن پہلے ہی کاپی ہو جاتا ہے
   const shareFbNative = async () => {
-    if (!fbPost?.img) return;
+    if (!fbPost) return;
     try {
-      const res = await fetch(fbPost.img);
-      const blob = await res.blob();
-      const file = new File([blob], "maktaba-post.png", { type: blob.type || "image/png" });
-      const data: ShareData = { text: fbPost.text, files: [file] };
+      navigator.clipboard.writeText(fbPost.text).catch(() => {});
+    } catch {
+      /* کاپی نہ ہو تو بھی شیئر چلنے دیں */
+    }
+    const data: ShareData = { text: fbPost.text, files: fbFile ? [fbFile] : undefined };
+    if (!fbFile) {
+      flashFbNote("تصویر ابھی تیار ہو رہی ہے، ایک لمحے بعد دوبارہ دبائیں۔");
+      return;
+    }
+    try {
       if (navigator.canShare && navigator.canShare(data)) {
         await navigator.share(data);
       } else {
-        flashFbNote("اس براؤزر میں شیئر کی سہولت نہیں، اوپر والا کاپی بٹن استعمال کریں۔");
+        flashFbNote("اس براؤزر میں شیئر کی سہولت نہیں۔ نیچے والے بٹن استعمال کریں۔");
       }
     } catch {
       /* صارف نے شیئر منسوخ کر دیا */
@@ -2746,7 +2773,7 @@ ${itemsList}
                   ) : (
                     <div className="w-12 h-16 rounded-lg bg-slate-200 shrink-0 flex items-center justify-center text-lg">📚</div>
                   )}
-                  <p className="text-[11px] text-slate-500 leading-relaxed">نیلا بٹن دبائیں: متن کاپی ہوگا اور تصویر محفوظ ہو جائے گی۔ فیس بک میں متن Ctrl+V سے ڈالیں اور "تصویر/ویڈیو" سے محفوظ تصویر چن لیں۔ لنک کمنٹ میں ڈالنا ہو تو "صرف لنک" دبائیں۔</p>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">موبائل پر: "📲 فیس بک پر بھیجیں" دبائیں ← فیس بک چنیں ← اپنا پیج چنیں۔ تصویر خود لگ جائے گی اور متن کاپی ہو چکا ہوتا ہے، تحریر والی جگہ پر انگلی دبا کر Paste کریں۔ گیلری میں کچھ محفوظ نہیں ہوتا۔</p>
                 </div>
                 {fbPost.img && (
                   <div className="mb-3 rounded-2xl border border-slate-100 bg-slate-50 p-2.5">
@@ -2779,12 +2806,20 @@ ${itemsList}
                   className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm leading-7 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
                 />
                 <div className="mt-3 grid grid-cols-1 gap-2">
+                  {typeof navigator !== "undefined" && "share" in navigator && (
+                    <button
+                      onClick={shareFbNative}
+                      className="w-full py-3.5 rounded-2xl text-sm font-extrabold text-white shadow-md transition active:scale-[0.98]"
+                      style={{ background: "linear-gradient(135deg,#1877F2,#0a5bd3)" }}
+                    >
+                      {fbFile ? "📲 فیس بک پر بھیجیں (تصویر + متن)" : "⏳ تصویر تیار ہو رہی ہے..."}
+                    </button>
+                  )}
                   <button
                     onClick={copyFbBoth}
-                    className={`w-full py-3 rounded-2xl text-sm font-extrabold text-white shadow-md transition active:scale-[0.98] ${fbCopied ? "bg-emerald-500 shadow-emerald-500/30" : "shadow-blue-600/25"}`}
-                    style={fbCopied ? undefined : { background: "linear-gradient(135deg,#1877F2,#0a5bd3)" }}
+                    className="w-full py-2.5 rounded-2xl text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition"
                   >
-                    {fbCopied ? "✓ متن کاپی ہوا اور تصویر محفوظ ہوئی" : "📋 متن کاپی + 🖼 تصویر محفوظ (ایک کلک)"}
+                    {fbStep === 0 ? "① تصویر کاپی کریں" : "② اب متن کاپی کریں"}
                   </button>
                   <div className="grid grid-cols-3 gap-2">
                     <button
@@ -2806,14 +2841,6 @@ ${itemsList}
                       🔗 صرف لنک
                     </button>
                   </div>
-                  {typeof navigator !== "undefined" && "share" in navigator && (
-                    <button
-                      onClick={shareFbNative}
-                      className="py-2.5 rounded-2xl text-center text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100 hover:bg-indigo-100 transition"
-                    >
-                      📲 موبائل کے شیئر مینو سے بھیجیں (تصویر + متن)
-                    </button>
-                  )}
                   {fbNote && <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-xl px-3 py-2 leading-relaxed">{fbNote}</p>}
                   <div className="grid grid-cols-2 gap-2">
                     <a
