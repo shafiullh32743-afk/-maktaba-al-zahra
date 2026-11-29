@@ -563,6 +563,9 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+// واٹس ایپ کا مختصر لنک: کلک کرتے ہی واٹس ایپ کھلتا ہے
+const WA_LINE = "📲 کلک کر کے واٹس ایپ پر آرڈر کریں:\nhttps://wa.me/923055232889";
+
 export default function BooksPage() {
   return (
     <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-emerald-700 text-xs">لوڈ ہو رہا ہے... / Loading...</div>}>
@@ -1290,6 +1293,7 @@ function BooksPageInner() {
     lines.push("🚚 پورے پاکستان میں ڈلیوری");
     lines.push("📲 واٹس ایپ پر آرڈر:");
     lines.push("\u200E03055232889\u200E");
+    lines.push(WA_LINE);
     lines.push(sep);
     lines.push("🏛️ مکتبہ الزھراء، فیصل آباد");
     lines.push("اسلامی کتب کا معتبر مرکز");
@@ -1299,7 +1303,7 @@ function BooksPageInner() {
     setFbCopied(false);
     setFbNote("");
     setFbStep(0);
-    setFbPost({ book: b, text: lines.join("\n"), link, linkLine: `🛒 ویب سائٹ سے آرڈر:\n${link}`, waLine: `📲 کلک کر کے واٹس ایپ پر آرڈر کریں:\nhttps://wa.me/923055232889?text=${encodeURIComponent(`السلام علیکم، مجھے یہ کتاب چاہیے: ${b.title}`)}`, img: (b.image_url as string) || undefined });
+    setFbPost({ book: b, text: lines.join("\n"), link, linkLine: `🛒 ویب سائٹ سے آرڈر:\n${link}`, waLine: WA_LINE, img: b.image_url ? `/api/cover?id=${b.id}` : undefined });
   };
   // کئی کتابوں (یا ایک مصنف کی کتابوں) کی ایک ہی مشترکہ پوسٹ
   const openFbGroupPost = (ids: number[]) => {
@@ -1334,6 +1338,7 @@ function BooksPageInner() {
     lines.push("🚚 پورے پاکستان میں ڈلیوری");
     lines.push("📲 واٹس ایپ پر آرڈر:");
     lines.push("\u200E03055232889\u200E");
+    lines.push(WA_LINE);
     const link = oneAuthor ? `${SITE_URL}/shop?author=${encodeURIComponent(oneAuthor)}` : `${SITE_URL}/shop`;
     lines.push(sep);
     lines.push("🏛️ مکتبہ الزھراء، فیصل آباد");
@@ -1346,7 +1351,7 @@ function BooksPageInner() {
     const pcts2 = onSale.map((b) => salePercent(b));
     const pctText = pcts2.length === 0 ? "" : Math.min(...pcts2) === Math.max(...pcts2) ? String(Math.max(...pcts2)) : `${Math.min(...pcts2)}-${Math.max(...pcts2)}`;
     const img = `/api/og-multi?ids=${list.slice(0, 4).map((b) => b.id).join(",")}&n=${list.length}${pctText ? `&p=${pctText}` : ""}&plain=1`;
-    setFbPost({ book: list.length === 1 ? list[0] : null, count: list.length, text: lines.join("\n"), link, linkLine: `🛒 تمام کتب یہاں دیکھیں:\n${link}`, waLine: `📲 کلک کر کے واٹس ایپ پر آرڈر کریں:\nhttps://wa.me/923055232889?text=${encodeURIComponent("السلام علیکم، مجھے ان کتابوں کے بارے میں معلومات چاہیے")}`, img });
+    setFbPost({ book: list.length === 1 ? list[0] : null, count: list.length, text: lines.join("\n"), link, linkLine: `🛒 تمام کتب یہاں دیکھیں:\n${link}`, waLine: WA_LINE, img });
   };
   const toggleFbLink = (on: boolean) => {
     if (!fbPost) return;
@@ -2803,7 +2808,7 @@ ${itemsList}
                 {fbPost.img && (
                   <div className="mb-3 rounded-2xl border border-slate-100 bg-slate-50 p-2.5">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={fbPost.img} alt="مشترکہ تصویر" className="w-full max-h-48 object-contain rounded-xl border border-slate-100" />
+                    <img src={fbPost.img} alt="مشترکہ تصویر" className="w-full max-h-48 object-contain rounded-xl border border-slate-100" onError={() => flashFbNote("تصویر لوڈ نہیں ہو سکی")} />
                     <a
                       href={fbPost.img}
                       target="_blank"
@@ -2831,7 +2836,7 @@ ${itemsList}
                     onChange={(e) => toggleFbWa(e.target.checked)}
                     className="w-3.5 h-3.5 mt-0.5 rounded text-emerald-600"
                   />
-                  <span>واٹس ایپ کا کلک ہونے والا لنک بھی شامل کریں (کلک کرتے ہی واٹس ایپ کھل کر کتاب کا نام لکھ دیتا ہے؛ یہ بھی لنک شمار ہو سکتا ہے)</span>
+                  <span>واٹس ایپ کا مختصر لنک شامل ہے (اس پر کلک کرنے سے واٹس ایپ کھل جاتا ہے)۔ اگر فیس بک لنک کی حد کا پیغام دے تو یہ نشان ہٹا دیں۔</span>
                 </label>
                 <textarea
                   value={fbPost.text}
