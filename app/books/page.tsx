@@ -2757,15 +2757,15 @@ ${itemsList}
         {/* فیس بک پوسٹ کا ڈائیلاگ */}
         {fbPost && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4" onClick={() => setFbPost(null)}>
-            <div className="bg-white rounded-3xl border border-slate-100 w-full max-w-md shadow-2xl text-slate-800 overflow-hidden" onClick={(e) => e.stopPropagation()}>
-              <div className="px-5 py-4 flex items-center justify-between" style={{ background: "linear-gradient(135deg,#1877F2,#0a5bd3)" }}>
+            <div className="bg-white rounded-3xl border border-slate-100 w-full max-w-md shadow-2xl text-slate-800 overflow-hidden flex flex-col max-h-[92vh]" onClick={(e) => e.stopPropagation()}>
+              <div className="px-5 py-4 flex items-center justify-between shrink-0" style={{ background: "linear-gradient(135deg,#1877F2,#0a5bd3)" }}>
                 <div className="text-white">
                   <h3 className="font-extrabold text-sm">فیس بک پوسٹ تیار ہے</h3>
                   <p className="text-[11px] opacity-80 mt-0.5 line-clamp-1">{fbPost.book ? fbPost.book.title : `${fbPost.count || 0} کتابوں کی مشترکہ پوسٹ`}</p>
                 </div>
                 <button onClick={() => setFbPost(null)} className="w-8 h-8 rounded-full bg-white/15 text-white hover:bg-white/25 transition" aria-label="بند">✕</button>
               </div>
-              <div className="p-5">
+              <div className="p-5 overflow-y-auto overscroll-contain">
                 <div className="flex gap-3 mb-3 items-center rounded-2xl bg-slate-50 border border-slate-100 p-2.5">
                   {fbPost.book?.image_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -2778,7 +2778,7 @@ ${itemsList}
                 {fbPost.img && (
                   <div className="mb-3 rounded-2xl border border-slate-100 bg-slate-50 p-2.5">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={fbPost.img} alt="مشترکہ تصویر" className="w-full rounded-xl border border-slate-100" />
+                    <img src={fbPost.img} alt="مشترکہ تصویر" className="w-full max-h-48 object-contain rounded-xl border border-slate-100" />
                     <a
                       href={fbPost.img}
                       target="_blank"
@@ -2802,7 +2802,7 @@ ${itemsList}
                 <textarea
                   value={fbPost.text}
                   onChange={(e) => setFbPost({ ...fbPost, text: e.target.value })}
-                  rows={12}
+                  rows={8}
                   className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm leading-7 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
                 />
                 <div className="mt-3 grid grid-cols-1 gap-2">
