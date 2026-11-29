@@ -2847,9 +2847,10 @@ ${itemsList}
                       href={FACEBOOK_URL || "https://www.facebook.com"}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={copyFbText}
                       className="py-2.5 rounded-2xl text-center text-xs font-bold bg-blue-50 text-blue-700 border border-blue-100 hover:bg-blue-100 transition"
                     >
-                      فیس بک پیج کھولیں
+                      فیس بک پیج کھولیں + متن کاپی
                     </a>
                     <a
                       href={`https://wa.me/?text=${encodeURIComponent(fbPost.text)}`}
