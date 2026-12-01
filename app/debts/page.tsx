@@ -185,6 +185,21 @@ export default function DebtsPage() {
   // حذف کی تصدیق
   const [confirmDelete, setConfirmDelete] = useState<DeleteTarget | null>(null);
 
+  // کھاتہ (لیجر)، یاددہانی اور رسید
+  const [ledgerKey, setLedgerKey] = useState<{ key: string; direction: Direction } | null>(null);
+  const [remindOpen, setRemindOpen] = useState(false);
+  const [reminded, setReminded] = useState<Record<string, string>>({});
+  const [receipt, setReceipt] = useState<{ name: string; phone: string; amount: number; remaining: number; direction: Direction } | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("maktaba-debt-reminded");
+      if (raw) setReminded(JSON.parse(raw));
+    } catch {
+      /* ذخیرہ نہ ہو تو بھی صفحہ چلتا رہے */
+    }
+  }, []);
+
   const fetchData = async () => {
     setLoaded(false);
 
@@ -554,6 +569,13 @@ export default function DebtsPage() {
         }
         remaining = round2(remaining - take);
       }
+      setReceipt({
+        name: party.name,
+        phone: party.phone,
+        amount,
+        remaining: round2(Math.max(0, party.balance - amount)),
+        direction: payTarget.direction,
+      });
       setPaySaving(false);
       setPayTarget(null);
       fetchData();
@@ -588,11 +610,31 @@ export default function DebtsPage() {
   };
 
   // ---------- واٹس ایپ یاددہانی ----------
+  const reminderText = (party: Party) =>
+    `السلام علیکم ${party.name}،\nمکتبہ الزھراء کی طرف سے یاددہانی: آپ کے ذمے ${fmt(party.balance)} روپے بقایا ہیں۔ براہ کرم سہولت سے ادائیگی فرما دیں۔ جزاک اللہ`;
+
+  const markReminded = (party: Party) => {
+    const next = { ...reminded, [`receivable-${party.key}`]: todayStr() };
+    setReminded(next);
+    try {
+      localStorage.setItem("maktaba-debt-reminded", JSON.stringify(next));
+    } catch {
+      /* نظر انداز */
+    }
+  };
+
   const sendReminder = (party: Party) => {
     const number = waNumber(party.phone);
     if (!number) return;
-    const message = `السلام علیکم ${party.name}،\nمکتبہ الزھراء کی طرف سے یاددہانی: آپ کے ذمے ${fmt(party.balance)} روپے بقایا ہیں۔ براہ کرم سہولت سے ادائیگی فرما دیں۔ جزاک اللہ`;
-    window.open(`https://wa.me/${number}?text=${encodeURIComponent(message)}`, "_blank");
+    window.open(`https://wa.me/${number}?text=${encodeURIComponent(reminderText(party))}`, "_blank");
+    markReminded(party);
+  };
+
+  const sendSms = (party: Party) => {
+    const number = waNumber(party.phone);
+    if (!number) return;
+    window.location.href = `sms:+${number}?&body=${encodeURIComponent(reminderText(party))}`;
+    markReminded(party);
   };
 
   const statementText = (party: Party) => {
@@ -651,6 +693,88 @@ export default function DebtsPage() {
     URL.revokeObjectURL(url);
   };
 
+  // ---------- کھاتہ (لیجر): ہر لین دین ترتیب وار، ساتھ چلتا بقایا ----------
+  const buildLedger = (party: Party) => {
+    type Row = { date: string; label: string; debit: number; credit: number; note?: string };
+    const rows: Row[] = [];
+    party.items.forEach((i) => {
+      rows.push({ date: i.date, label: i.kind === "invoice" ? i.label : "ادھار (ہاتھ سے)", debit: i.total, credit: 0, note: i.note || undefined });
+      const recorded = i.payments.reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
+      i.payments.forEach((pay) => rows.push({ date: pay.paid_at, label: "ادائیگی", debit: 0, credit: Number(pay.amount || 0), note: pay.note || undefined }));
+      const rest = round2(i.paid - recorded);
+      if (rest > 0.001) rows.push({ date: i.date, label: "ادائیگی (پہلے سے ادا)", debit: 0, credit: rest });
+    });
+    rows.sort(
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime() || (a.debit > 0 ? 0 : 1) - (b.debit > 0 ? 0 : 1)
+    );
+    let bal = 0;
+    return rows.map((r) => {
+      bal = round2(bal + r.debit - r.credit);
+      return { ...r, balance: bal };
+    });
+  };
+
+  const printStatement = (party: Party, direction: Direction) => {
+    const rows = buildLedger(party);
+    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => (({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c] || c));
+    const debitLbl = direction === "receivable" ? "دیا / بل" : "لیا";
+    const creditLbl = direction === "receivable" ? "ملا" : "ادا کیا";
+    const body = rows
+      .map(
+        (r) =>
+          `<tr><td>${dateLabel(r.date)}</td><td>${esc(r.label)}${r.note ? " — " + esc(r.note) : ""}</td><td>${r.debit ? fmt(r.debit) : ""}</td><td>${r.credit ? fmt(r.credit) : ""}</td><td><b>${fmt(r.balance)}</b></td></tr>`
+      )
+      .join("");
+    const html = `<!doctype html><html dir="rtl" lang="ur"><head><meta charset="utf-8"><title>کھاتہ — ${esc(party.name)}</title><style>
+body{font-family:Tahoma,Arial,sans-serif;padding:24px;color:#1e293b}
+h2{margin:0;color:#047857}h3{margin:4px 0 12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:right}
+th{background:#f1f5f9}
+.tot{margin-top:14px;font-size:16px;font-weight:bold}
+</style></head><body>
+<h2>مکتبہ الزھراء</h2>
+<h3>کھاتہ: ${esc(party.name)}</h3>
+${party.phone ? `<p dir="ltr" style="text-align:right">${esc(party.phone)}</p>` : ""}
+<p>تاریخ: ${dateLabel(new Date().toISOString())}</p>
+<table><thead><tr><th>تاریخ</th><th>تفصیل</th><th>${debitLbl}</th><th>${creditLbl}</th><th>بقایا</th></tr></thead><tbody>${body}</tbody></table>
+<p class="tot">کل بقایا: ${fmt(party.balance)} روپے</p>
+</body></html>`;
+    const w = window.open("", "_blank");
+    if (!w) {
+      alert("براؤزر نے نئی کھڑکی روک دی ہے۔ پاپ اپ کی اجازت دے کر دوبارہ کوشش کریں۔");
+      return;
+    }
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 300);
+  };
+
+  // اسی گاہک کا نیا ادھار: نام اور فون پہلے سے بھرا ہوا
+  const openAddFor = (party: Party, direction: Direction) => {
+    openAdd(direction);
+    setAddName(party.name);
+    setAddPhone(party.phone);
+  };
+
+  const receiptText = (r: { name: string; amount: number; remaining: number; direction: Direction }) =>
+    r.direction === "receivable"
+      ? `السلام علیکم ${r.name}،\nمکتبہ الزھراء کو آپ کی طرف سے ${fmt(r.amount)} روپے وصول ہوئے۔ ${
+          r.remaining > 0 ? `باقی بقایا: ${fmt(r.remaining)} روپے۔` : "آپ کا حساب بے باق ہو گیا ہے۔"
+        } جزاک اللہ`
+      : `السلام علیکم ${r.name}،\nمکتبہ الزھراء کی طرف سے ${fmt(r.amount)} روپے ادا کر دیے گئے ہیں۔ ${
+          r.remaining > 0 ? `باقی رقم: ${fmt(r.remaining)} روپے۔` : "حساب مکمل ہو گیا ہے۔"
+        } جزاک اللہ`;
+
+  const sendReceipt = () => {
+    if (!receipt) return;
+    const number = waNumber(receipt.phone);
+    const text = encodeURIComponent(receiptText(receipt));
+    window.open(number ? `https://wa.me/${number}?text=${text}` : `https://wa.me/?text=${text}`, "_blank");
+    setReceipt(null);
+  };
+
   const menuItems = [
     { href: "/", label: "ڈیش بورڈ", icon: LayoutDashboard },
     { href: "/books", label: "کتب", icon: BookOpen },
@@ -670,6 +794,14 @@ export default function DebtsPage() {
   const isReceivable = tab === "receivable";
   const amountColor = isReceivable ? "text-emerald-700" : "text-rose-600";
   const payScopeBalance = payTarget ? (payTarget.only ? payTarget.only.balance : payTarget.party.balance) : 0;
+  const ledgerP = ledgerKey
+    ? (ledgerKey.direction === "receivable" ? receivableParties : payableParties).find((p) => p.key === ledgerKey.key) || null
+    : null;
+  const ledgerRows = ledgerP ? buildLedger(ledgerP) : [];
+  const remindables = receivableParties
+    .filter((p) => p.balance > 0)
+    .sort((a, b) => oldestAge(b) - oldestAge(a));
+  const remindableWithPhone = remindables.filter((p) => !!p.phone).length;
 
   return (
     <main dir="rtl" className="min-h-screen flex bg-slate-50/60 font-sans">
@@ -947,6 +1079,14 @@ export default function DebtsPage() {
             <option value="oldest">ترتیب: پرانا پہلے</option>
             <option value="name">ترتیب: نام سے</option>
           </select>
+          {tab === "receivable" && remindables.length > 0 && (
+            <button
+              onClick={() => setRemindOpen(true)}
+              className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition"
+            >
+              🔔 یاددہانی فہرست ({remindables.length})
+            </button>
+          )}
           <button
             onClick={exportCsv}
             disabled={shownParties.length === 0}
@@ -1022,6 +1162,9 @@ export default function DebtsPage() {
                       )}
                       <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
                         <span>{party.items.length} اندراج / بل</span>
+                        {isReceivable && reminded[`receivable-${party.key}`] && (
+                          <span className="text-[10px] text-slate-400">🔔 آخری یاددہانی: {dateLabel(reminded[`receivable-${party.key}`])}</span>
+                        )}
                         {!settled && age >= 30 && (
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] border ${
@@ -1072,13 +1215,33 @@ export default function DebtsPage() {
                       </button>
                     )}
                     {isReceivable && !settled && party.phone && (
-                      <button
-                        onClick={() => sendReminder(party)}
-                        className="px-2.5 py-1 rounded-lg bg-[#25D366]/10 border border-[#25D366]/30 text-[#128C4A] hover:bg-[#25D366]/20 transition text-[11px] font-semibold flex items-center gap-1"
-                      >
-                        <MessageCircle size={12} /> یاددہانی
-                      </button>
+                      <>
+                        <button
+                          onClick={() => sendReminder(party)}
+                          className="px-2.5 py-1 rounded-lg bg-[#25D366]/10 border border-[#25D366]/30 text-[#128C4A] hover:bg-[#25D366]/20 transition text-[11px] font-semibold flex items-center gap-1"
+                        >
+                          <MessageCircle size={12} /> یاددہانی
+                        </button>
+                        <button
+                          onClick={() => sendSms(party)}
+                          className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 hover:bg-sky-100 transition text-[11px] font-semibold"
+                        >
+                          ✉️ ایس ایم ایس
+                        </button>
+                      </>
                     )}
+                    <button
+                      onClick={() => setLedgerKey({ key: party.key, direction: tab })}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition text-[11px] font-semibold"
+                    >
+                      📒 کھاتہ
+                    </button>
+                    <button
+                      onClick={() => openAddFor(party, tab)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 transition text-[11px] font-semibold"
+                    >
+                      ➕ {isReceivable ? "نیا ادھار" : "نیا قرض"}
+                    </button>
                     {isReceivable && !settled && (
                       <button
                         onClick={() => sendStatement(party)}
@@ -1231,6 +1394,181 @@ export default function DebtsPage() {
           </div>
         )}
       </section>
+
+      {/* کھاتہ (لیجر) */}
+      {ledgerP && ledgerKey && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-xs sm:p-4"
+          onClick={() => setLedgerKey(null)}
+        >
+          <div
+            className="bg-white w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[92vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-slate-800 truncate">📒 {ledgerP.name}</h3>
+                {ledgerP.phone && (
+                  <p dir="ltr" className="text-[11px] text-slate-400 text-right">
+                    {ledgerP.phone}
+                  </p>
+                )}
+                <p className={`mt-1 text-sm font-bold ${ledgerKey.direction === "receivable" ? "text-emerald-700" : "text-rose-600"}`}>
+                  کل بقایا: {fmt(ledgerP.balance)} روپے
+                </p>
+              </div>
+              <button onClick={() => setLedgerKey(null)} className="text-slate-400 hover:text-slate-600 shrink-0">
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="px-3 sm:px-5 py-3 overflow-y-auto overscroll-contain">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="text-slate-400 border-b border-slate-100">
+                    <th className="text-right py-1.5 font-medium">تاریخ</th>
+                    <th className="text-right font-medium">تفصیل</th>
+                    <th className="text-left font-medium">{ledgerKey.direction === "receivable" ? "دیا/بل" : "لیا"}</th>
+                    <th className="text-left font-medium">{ledgerKey.direction === "receivable" ? "ملا" : "ادا کیا"}</th>
+                    <th className="text-left font-medium">بقایا</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ledgerRows.map((r, idx) => (
+                    <tr key={idx} className="border-b border-slate-50 align-top">
+                      <td className="py-1.5 text-slate-500 whitespace-nowrap">{dateLabel(r.date)}</td>
+                      <td className="text-slate-700">
+                        {r.label}
+                        {r.note && <span className="block text-[10px] text-slate-400">{r.note}</span>}
+                      </td>
+                      <td className="text-left font-semibold text-slate-700">{r.debit ? fmt(r.debit) : ""}</td>
+                      <td className="text-left font-semibold text-emerald-700">{r.credit ? fmt(r.credit) : ""}</td>
+                      <td className="text-left font-extrabold text-slate-800">{fmt(r.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-2 text-[10px] text-slate-400">یہاں صرف وہ بل اور اندراج دکھائے جاتے ہیں جن کا بقایا باقی ہے۔</p>
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
+              <button
+                onClick={() => printStatement(ledgerP, ledgerKey.direction)}
+                className="py-2 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200 transition"
+              >
+                🖨️ پرنٹ / PDF
+              </button>
+              {ledgerKey.direction === "receivable" ? (
+                <button
+                  onClick={() => sendStatement(ledgerP)}
+                  className="py-2 rounded-xl bg-[#25D366]/10 border border-[#25D366]/30 text-[#128C4A] text-[11px] font-bold hover:bg-[#25D366]/20 transition"
+                >
+                  📲 واٹس ایپ پر
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                onClick={() => openAddFor(ledgerP, ledgerKey.direction)}
+                className="py-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-bold hover:bg-slate-50 transition"
+              >
+                ➕ {ledgerKey.direction === "receivable" ? "نیا ادھار" : "نیا قرض"}
+              </button>
+              <button
+                onClick={() => openPay(ledgerP, ledgerKey.direction)}
+                className="py-2 rounded-xl bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 transition"
+              >
+                💵 ادائیگی
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* یاددہانی فہرست */}
+      {remindOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-xs sm:p-4"
+          onClick={() => setRemindOpen(false)}
+        >
+          <div
+            className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[92vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-800">🔔 یاددہانی فہرست</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {remindables.length} افراد کا بقایا — {remindableWithPhone} کے فون نمبر موجود ہیں۔ پرانا بقایا سب سے اوپر ہے۔
+                </p>
+              </div>
+              <button onClick={() => setRemindOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="px-4 py-3 overflow-y-auto overscroll-contain space-y-2">
+              {remindables.map((p) => {
+                const last = reminded[`receivable-${p.key}`];
+                const doneToday = last === todayStr();
+                return (
+                  <div key={p.key} className="rounded-xl border border-slate-100 bg-slate-50/60 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-800 truncate">{p.name}</p>
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          {oldestAge(p)} دن پرانا
+                          {last ? ` — آخری یاددہانی: ${dateLabel(last)}` : ""}
+                        </p>
+                      </div>
+                      <p className="text-sm font-extrabold text-emerald-700 shrink-0">{fmt(p.balance)}</p>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5">
+                      {p.phone ? (
+                        <>
+                          <button
+                            onClick={() => sendReminder(p)}
+                            className="px-2.5 py-1 rounded-lg bg-[#25D366]/10 border border-[#25D366]/30 text-[#128C4A] text-[11px] font-semibold hover:bg-[#25D366]/20 transition"
+                          >
+                            واٹس ایپ
+                          </button>
+                          <button
+                            onClick={() => sendSms(p)}
+                            className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 text-[11px] font-semibold hover:bg-sky-100 transition"
+                          >
+                            ایس ایم ایس
+                          </button>
+                          {doneToday && <span className="text-[11px] text-emerald-600 font-semibold">✓ آج بھیجی</span>}
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">فون نمبر درج نہیں</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ادائیگی کی رسید */}
+      {receipt && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] w-[92%] max-w-md bg-slate-900 text-white rounded-2xl shadow-2xl p-3.5 flex items-center gap-3">
+          <p className="text-xs flex-1 leading-relaxed">
+            ✓ {fmt(receipt.amount)} روپے درج ہو گئے
+            {receipt.remaining > 0 ? ` — باقی ${fmt(receipt.remaining)}` : " — حساب بے باق"}
+          </p>
+          <button
+            onClick={sendReceipt}
+            className="px-3 py-1.5 rounded-xl bg-[#25D366] text-white text-[11px] font-bold shrink-0"
+          >
+            📲 رسید بھیجیں
+          </button>
+          <button onClick={() => setReceipt(null)} className="text-slate-400 hover:text-white shrink-0" aria-label="بند">
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {/* نیا اندراج موڈل */}
       {showAdd && (
