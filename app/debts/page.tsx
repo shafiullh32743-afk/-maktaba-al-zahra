@@ -804,61 +804,73 @@ export default function DebtsPage() {
 
         {/* خلاصہ */}
         {loaded && (
-          <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-xs flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center flex-shrink-0">
-                <TrendingUp size={18} />
-              </div>
-              <div>
-                <p className="text-[11px] text-emerald-700 font-semibold">میرا قرض (مجھے ملنا ہے)</p>
-                <p className="text-base font-bold text-emerald-800">{fmt(totalReceivable)} روپے</p>
-                <p className="text-[10px] text-emerald-600/80">{receivableParties.filter((p) => p.balance > 0).length} افراد</p>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 shadow-xs flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center flex-shrink-0">
-                <TrendingDown size={18} />
-              </div>
-              <div>
-                <p className="text-[11px] text-rose-600 font-semibold">میں مقروض ہوں (مجھے دینا ہے)</p>
-                <p className="text-base font-bold text-rose-700">{fmt(totalPayable)} روپے</p>
-                <p className="text-[10px] text-rose-500/80">{payableParties.filter((p) => p.balance > 0).length} افراد</p>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center flex-shrink-0">
-                <Scale size={18} />
-              </div>
-              <div>
-                <p className="text-[11px] text-slate-400 font-medium">خالص حساب</p>
-                <p className={`text-base font-bold ${net >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
-                  {fmt(Math.abs(net))} روپے
+          <>
+            <div className="mb-2.5 grid grid-cols-3 gap-2 sm:gap-3">
+              <div
+                className="rounded-2xl border border-emerald-200 p-2.5 sm:p-3.5 shadow-xs"
+                style={{ background: "linear-gradient(135deg,#ecfdf5,#d1fae5)" }}
+              >
+                <div className="flex items-center gap-1.5 text-emerald-700">
+                  <TrendingUp size={14} className="shrink-0" />
+                  <span className="text-[10px] sm:text-xs font-bold truncate">مجھے ملنے ہیں</span>
+                </div>
+                <p className="mt-1 text-sm sm:text-lg font-extrabold text-emerald-800 leading-tight">
+                  {fmt(totalReceivable)}
+                  <span className="text-[9px] sm:text-[11px] font-semibold mr-1">روپے</span>
                 </p>
-                <p className="text-[10px] text-slate-400">
-                  {net === 0 ? "حساب برابر ہے" : net > 0 ? "کل ملا کر آپ کو ملنے ہیں" : "کل ملا کر آپ کو دینے ہیں"}
+                <p className="text-[9px] sm:text-[10px] text-emerald-600/80">{receivableParties.filter((p) => p.balance > 0).length} افراد</p>
+              </div>
+
+              <div
+                className="rounded-2xl border border-rose-200 p-2.5 sm:p-3.5 shadow-xs"
+                style={{ background: "linear-gradient(135deg,#fff1f2,#ffe4e6)" }}
+              >
+                <div className="flex items-center gap-1.5 text-rose-600">
+                  <TrendingDown size={14} className="shrink-0" />
+                  <span className="text-[10px] sm:text-xs font-bold truncate">مجھے دینے ہیں</span>
+                </div>
+                <p className="mt-1 text-sm sm:text-lg font-extrabold text-rose-700 leading-tight">
+                  {fmt(totalPayable)}
+                  <span className="text-[9px] sm:text-[11px] font-semibold mr-1">روپے</span>
+                </p>
+                <p className="text-[9px] sm:text-[10px] text-rose-500/80">{payableParties.filter((p) => p.balance > 0).length} افراد</p>
+              </div>
+
+              <div
+                className="rounded-2xl border border-slate-200 p-2.5 sm:p-3.5 shadow-xs"
+                style={{ background: "linear-gradient(135deg,#f8fafc,#e2e8f0)" }}
+              >
+                <div className="flex items-center gap-1.5 text-slate-600">
+                  <Scale size={14} className="shrink-0" />
+                  <span className="text-[10px] sm:text-xs font-bold truncate">خالص حساب</span>
+                </div>
+                <p className={`mt-1 text-sm sm:text-lg font-extrabold leading-tight ${net >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                  {fmt(Math.abs(net))}
+                  <span className="text-[9px] sm:text-[11px] font-semibold mr-1">روپے</span>
+                </p>
+                <p className="text-[9px] sm:text-[10px] text-slate-500 truncate">
+                  {net === 0 ? "حساب برابر" : net > 0 ? "آپ کو ملنے ہیں" : "آپ کو دینے ہیں"}
                 </p>
               </div>
             </div>
-          </div>
-        )}
 
-        {loaded && (receivableParties.length > 0 || payableParties.length > 0) && (
-          <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-              <p className="text-[11px] text-slate-400 font-medium">💵 اس مہینے ریکارڈ شدہ وصولی</p>
-              <p className="text-sm font-bold text-emerald-700 mt-0.5">{fmt(collectedThisMonth)} روپے</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-              <p className="text-[11px] text-slate-400 font-medium">⏳ 90 دن سے پرانا بقایا</p>
-              <p className={`text-sm font-bold mt-0.5 ${oldReceivable > 0 ? "text-rose-600" : "text-slate-400"}`}>{fmt(oldReceivable)} روپے</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-              <p className="text-[11px] text-slate-400 font-medium">🔔 وعدہ گزر جانے والے</p>
-              <p className={`text-sm font-bold mt-0.5 ${overdueCount > 0 ? "text-amber-600" : "text-slate-400"}`}>{overdueCount} افراد</p>
-            </div>
-          </div>
+            {(receivableParties.length > 0 || payableParties.length > 0) && (
+              <div className="mb-5 grid grid-cols-3 gap-2 sm:gap-3">
+                <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 shadow-xs">
+                  <p className="text-[9px] sm:text-[10px] text-slate-400 truncate">💵 اس مہینے وصولی</p>
+                  <p className="text-xs sm:text-sm font-bold text-emerald-700 mt-0.5">{fmt(collectedThisMonth)}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 shadow-xs">
+                  <p className="text-[9px] sm:text-[10px] text-slate-400 truncate">⏳ 90+ دن پرانا</p>
+                  <p className={`text-xs sm:text-sm font-bold mt-0.5 ${oldReceivable > 0 ? "text-rose-600" : "text-slate-400"}`}>{fmt(oldReceivable)}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 shadow-xs">
+                  <p className="text-[9px] sm:text-[10px] text-slate-400 truncate">🔔 وعدہ گزرا</p>
+                  <p className={`text-xs sm:text-sm font-bold mt-0.5 ${overdueCount > 0 ? "text-amber-600" : "text-slate-400"}`}>{overdueCount} افراد</p>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* تلاش */}
@@ -989,11 +1001,20 @@ export default function DebtsPage() {
               return (
                 <div
                   key={`${tab}-${party.key}`}
-                  className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition"
+                  className={`bg-white rounded-2xl border border-slate-200 border-r-4 ${isReceivable ? "border-r-emerald-400" : "border-r-rose-400"} p-4 shadow-xs hover:shadow-md transition`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-800 truncate">👤 {party.name}</p>
+                      <p className="text-sm font-bold text-slate-800 flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                            isReceivable ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-600"
+                          }`}
+                        >
+                          {party.name.trim().charAt(0) || "؟"}
+                        </span>
+                        <span className="truncate">{party.name}</span>
+                      </p>
                       {party.phone && (
                         <p dir="ltr" className="text-[11px] text-slate-400 mt-0.5 text-right">
                           {party.phone}
