@@ -563,9 +563,6 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-// واٹس ایپ کا مختصر لنک: کلک کرتے ہی واٹس ایپ کھلتا ہے
-const WA_LINE = "📲 کلک کر کے واٹس ایپ پر آرڈر کریں:\nhttps://wa.me/923055232889";
-
 export default function BooksPage() {
   return (
     <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-emerald-700 text-xs">لوڈ ہو رہا ہے... / Loading...</div>}>
@@ -1248,6 +1245,8 @@ function BooksPageInner() {
   const [fbCopied, setFbCopied] = useState(false);
   const [fbNote, setFbNote] = useState("");
   const [fbStep, setFbStep] = useState<0 | 1>(0);
+  const [fbPosting, setFbPosting] = useState(false);
+  const [fbDoneId, setFbDoneId] = useState<string | null>(null);
   const [fbFile, setFbFile] = useState<File | null>(null);
   // تصویر پہلے سے تیار رکھیں تاکہ موبائل پر شیئر کا بٹن فوراً چلے
   useEffect(() => {
@@ -1272,7 +1271,7 @@ function BooksPageInner() {
   const openFbPost = (b: Book) => {
     const slug = (b as { slug?: string | null }).slug;
     const link = `${SITE_URL}/books/${slug || encodeURIComponent(b.title)}`;
-    const sep = "━━━━━━━━━━━━━━";
+    const sep = "🌹🌺🌸🌷🌸🌺🌹"; // پھولوں کی بیل (کالی لکیر نہیں)
     const sale = isOnSale(b);
     const lines: string[] = [sale ? "🔥 خصوصی رعایت 🔥" : "✨ منتخب کتاب ✨", sep, `📖 ${b.title}`];
     if (b.author && b.author !== "مكتبہ الزھراء" && b.author !== "مکتبہ الزھراء") lines.push(`✍️ مصنف: ${b.author}`);
@@ -1293,7 +1292,7 @@ function BooksPageInner() {
     lines.push("🚚 پورے پاکستان میں ڈلیوری");
     lines.push("📲 واٹس ایپ پر آرڈر:");
     lines.push("\u200E03055232889\u200E");
-    lines.push(WA_LINE);
+    lines.push(`🛒 ویب سائٹ سے آرڈر:\n${link}`);
     lines.push(sep);
     lines.push("🏛️ مکتبہ الزھراء، فیصل آباد");
     lines.push("اسلامی کتب کا معتبر مرکز");
@@ -1303,13 +1302,14 @@ function BooksPageInner() {
     setFbCopied(false);
     setFbNote("");
     setFbStep(0);
-    setFbPost({ book: b, text: lines.join("\n"), link, linkLine: `🛒 ویب سائٹ سے آرڈر:\n${link}`, waLine: WA_LINE, img: b.image_url ? `/api/cover?id=${b.id}` : undefined });
+    setFbDoneId(null);
+    setFbPost({ book: b, text: lines.join("\n"), link, linkLine: `🛒 ویب سائٹ سے آرڈر:\n${link}`, waLine: "", img: b.image_url ? `/api/cover?id=${b.id}` : undefined });
   };
   // کئی کتابوں (یا ایک مصنف کی کتابوں) کی ایک ہی مشترکہ پوسٹ
   const openFbGroupPost = (ids: number[]) => {
     const list = books.filter((b) => ids.includes(b.id));
     if (list.length === 0) return;
-    const sep = "━━━━━━━━━━━━━━";
+    const sep = "🌹🌺🌸🌷🌸🌺🌹"; // پھولوں کی بیل (کالی لکیر نہیں)
     const authors: string[] = Array.from(new Set<string>(list.map((b) => (b.author || "").trim()).filter((a) => a && a !== "مكتبہ الزھراء" && a !== "مکتبہ الزھراء")));
     const oneAuthor = authors.length === 1 && list.every((b) => (b.author || "").trim() === authors[0]) ? authors[0] : "";
     const onSale = list.filter((b) => isOnSale(b));
@@ -1338,8 +1338,8 @@ function BooksPageInner() {
     lines.push("🚚 پورے پاکستان میں ڈلیوری");
     lines.push("📲 واٹس ایپ پر آرڈر:");
     lines.push("\u200E03055232889\u200E");
-    lines.push(WA_LINE);
     const link = oneAuthor ? `${SITE_URL}/shop?author=${encodeURIComponent(oneAuthor)}` : `${SITE_URL}/shop`;
+    lines.push(`🛒 تمام کتب یہاں دیکھیں:\n${link}`);
     lines.push(sep);
     lines.push("🏛️ مکتبہ الزھراء، فیصل آباد");
     lines.push("اسلامی کتب کا معتبر مرکز");
@@ -1348,10 +1348,11 @@ function BooksPageInner() {
     setFbCopied(false);
     setFbNote("");
     setFbStep(0);
+    setFbDoneId(null);
     const pcts2 = onSale.map((b) => salePercent(b));
     const pctText = pcts2.length === 0 ? "" : Math.min(...pcts2) === Math.max(...pcts2) ? String(Math.max(...pcts2)) : `${Math.min(...pcts2)}-${Math.max(...pcts2)}`;
     const img = `/api/og-multi?ids=${list.slice(0, 4).map((b) => b.id).join(",")}&n=${list.length}${pctText ? `&p=${pctText}` : ""}&plain=1`;
-    setFbPost({ book: list.length === 1 ? list[0] : null, count: list.length, text: lines.join("\n"), link, linkLine: `🛒 تمام کتب یہاں دیکھیں:\n${link}`, waLine: WA_LINE, img });
+    setFbPost({ book: list.length === 1 ? list[0] : null, count: list.length, text: lines.join("\n"), link, linkLine: `🛒 تمام کتب یہاں دیکھیں:\n${link}`, waLine: "", img });
   };
   const toggleFbLink = (on: boolean) => {
     if (!fbPost) return;
@@ -1367,19 +1368,29 @@ function BooksPageInner() {
     }
     setFbPost({ ...fbPost, text: t });
   };
-  const toggleFbWa = (on: boolean) => {
-    if (!fbPost) return;
-    const has = fbPost.text.includes(fbPost.waLine);
-    let t = fbPost.text;
-    if (on && !has) {
-      const ls = t.split("\n");
-      const i = ls.findIndex((l) => l.startsWith("📲"));
-      ls.splice(i >= 0 ? i + 2 : ls.length, 0, fbPost.waLine);
-      t = ls.join("\n");
-    } else if (!on && has) {
-      t = t.replace(`${fbPost.waLine}\n`, "").replace(fbPost.waLine, "");
+  // ایڈمن پینل سے سیدھی پیج پر پوسٹ (تصویر + متن)
+  const postToPage = async () => {
+    if (!fbPost || fbPosting) return;
+    if (!window.confirm("یہ پوسٹ ابھی آپ کے فیس بک پیج پر شائع ہو جائے گی۔ جاری رکھیں؟")) return;
+    setFbPosting(true);
+    setFbDoneId(null);
+    try {
+      const res = await fetch("/api/fb-post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: fbPost.text, img: fbPost.img || "" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; postId?: string | null };
+      if (data.ok) {
+        setFbDoneId(data.postId || "ok");
+        flashFbNote("✓ پوسٹ آپ کے پیج پر شائع ہو گئی");
+      } else {
+        flashFbNote(data.error || "پوسٹ نہیں ہو سکی");
+      }
+    } catch {
+      flashFbNote("رابطہ نہیں ہو سکا، دوبارہ کوشش کریں");
     }
-    setFbPost({ ...fbPost, text: t });
+    setFbPosting(false);
   };
   const flashFbNote = (msg: string) => {
     setFbNote(msg);
@@ -2827,16 +2838,7 @@ ${itemsList}
                     onChange={(e) => toggleFbLink(e.target.checked)}
                     className="w-3.5 h-3.5 mt-0.5 rounded text-blue-600"
                   />
-                  <span>پوسٹ کی تحریر میں لنک بھی شامل کریں (فیس بک مہینے میں صرف دو لنک والی پوسٹیں دیتی ہے، اس لیے عام طور پر بند رکھیں)</span>
-                </label>
-                <label className="mb-2 flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer leading-relaxed">
-                  <input
-                    type="checkbox"
-                    checked={fbPost.text.includes(fbPost.waLine)}
-                    onChange={(e) => toggleFbWa(e.target.checked)}
-                    className="w-3.5 h-3.5 mt-0.5 rounded text-emerald-600"
-                  />
-                  <span>واٹس ایپ کا مختصر لنک شامل ہے (اس پر کلک کرنے سے واٹس ایپ کھل جاتا ہے)۔ اگر فیس بک لنک کی حد کا پیغام دے تو یہ نشان ہٹا دیں۔</span>
+                  <span>ویب سائٹ کا لنک خود شامل ہے۔ اگر فیس بک لنک کی حد کا پیغام دے تو یہ نشان ہٹا دیں۔</span>
                 </label>
                 <textarea
                   value={fbPost.text}
@@ -2845,6 +2847,14 @@ ${itemsList}
                   className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm leading-7 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
                 />
                 <div className="mt-3 grid grid-cols-1 gap-2">
+                  <button
+                    onClick={postToPage}
+                    disabled={fbPosting}
+                    className="w-full py-3.5 rounded-2xl text-sm font-extrabold text-white shadow-md transition active:scale-[0.98] disabled:opacity-60"
+                    style={{ background: "linear-gradient(135deg,#16a34a,#15803d)" }}
+                  >
+                    {fbPosting ? "⏳ پوسٹ ہو رہی ہے..." : fbDoneId ? "✓ پوسٹ ہو گئی (دوبارہ کریں؟)" : "🚀 سیدھا پیج پر پوسٹ کریں (تصویر + متن)"}
+                  </button>
                   {typeof navigator !== "undefined" && "share" in navigator && (
                     <button
                       onClick={shareFbNative}
