@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { searchFilter } from "@/lib/search";
 import {
   LayoutDashboard,
   BookOpen,
@@ -165,6 +166,10 @@ export default function InvoicesPage() {
   const [currentBookId, setCurrentBookId] = useState("");
   const [bookSearch, setBookSearch] = useState("");
   const [currentQty, setCurrentQty] = useState("1");
+  // کئی کتابیں ایک ساتھ منتخب کرنے کے لیے
+  const [pickedIds, setPickedIds] = useState<number[]>([]);
+  const [pickQty, setPickQty] = useState<Record<number, string>>({});
+  const [pickMsg, setPickMsg] = useState("");
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
@@ -276,6 +281,51 @@ export default function InvoicesPage() {
 
     setCurrentBookId("");
     setCurrentQty("1");
+  };
+
+  const togglePick = (id: number) => {
+    setPickedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setPickMsg("");
+  };
+
+  // منتخب سب کتابیں ایک کلک میں بل میں شامل (پہلے سے موجود کتاب کی تعداد بڑھ جاتی ہے)
+  const addPickedBooks = () => {
+    if (pickedIds.length === 0) return;
+    const next = [...selectedItemsRef.current];
+    const warnings: string[] = [];
+    let added = 0;
+    pickedIds.forEach((id) => {
+      const book = books.find((b) => b.id === id);
+      if (!book) return;
+      const qty = Math.max(1, parseInt(pickQty[id] || "1") || 1);
+      const idx = next.findIndex((it) => it.book_id === book.id);
+      const have = idx > -1 ? next[idx].quantity : 0;
+      let newQty = have + qty;
+      if (newQty > book.stock) {
+        warnings.push(`"${book.title}" کا اسٹاک صرف ${book.stock} ہے`);
+        newQty = book.stock;
+      }
+      if (newQty <= have) return;
+      if (idx > -1) {
+        next[idx] = { ...next[idx], quantity: newQty, total_price: newQty * book.price };
+      } else {
+        next.push({
+          book_id: book.id,
+          title: book.title,
+          quantity: newQty,
+          unit_price: book.price,
+          total_price: newQty * book.price,
+        });
+      }
+      added += 1;
+    });
+    selectedItemsRef.current = next;
+    setSelectedItems(next);
+    setPickedIds([]);
+    setPickQty({});
+    setPickMsg(
+      warnings.length > 0 ? `⚠️ ${warnings.join("، ")}` : `✅ ${added} کتابیں بل میں شامل ہو گئیں`
+    );
   };
 
   const handleRemoveItem = (index: number) => {
@@ -477,6 +527,10 @@ export default function InvoicesPage() {
     setSaveError(null);
     setCurrentBookId("");
     setCurrentQty("1");
+    setPickedIds([]);
+    setPickQty({});
+    setPickMsg("");
+    setBookSearch("");
     setManualTitle("");
     setManualQty("1");
     setManualPrice("");
@@ -1457,40 +1511,83 @@ export default function InvoicesPage() {
                   onChange={(e) => setBookSearch(e.target.value)}
                   className="mb-2 w-full rounded-lg border border-slate-200 p-2 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <select
-                    value={currentBookId}
-                    onChange={(e) => setCurrentBookId(e.target.value)}
-                    className="flex-1 rounded-lg border border-slate-200 p-2 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-                  >
-                    <option value="">کتاب منتخب کریں...</option>
-                    {books
-                      .filter((b) => b.title.toLowerCase().includes(bookSearch.trim().toLowerCase()))
-                      .map((b) => (
-                        <option key={b.id} value={b.id} disabled={b.stock <= 0}>
-                          {b.title} ({b.price} روپے | اسٹاک: {b.stock})
-                        </option>
-                      ))}
-                  </select>
-
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      min="1"
-                      value={currentQty}
-                      onChange={(e) => setCurrentQty(e.target.value)}
-                      className="w-16 rounded-lg border border-slate-200 p-2 text-center text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-                      placeholder="تعداد"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddItem}
-                      className="bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-semibold hover:bg-emerald-700 transition"
-                    >
-                      شامل کریں
-                    </button>
-                  </div>
-                </div>
+                {(() => {
+                  const filtered = searchFilter(books, bookSearch, (b) => [b.title]);
+                  const pickable = filtered.filter((b) => b.stock > 0);
+                  return (
+                    <>
+                      <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-500">
+                          {filtered.length} کتابیں — منتخب: <b className="text-emerald-700">{pickedIds.length}</b>
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPickedIds(Array.from(new Set([...pickedIds, ...pickable.map((b) => b.id)])))}
+                            className="px-2 py-1 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                          >
+                            سب منتخب
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPickedIds([])}
+                            className="px-2 py-1 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                          >
+                            ہٹائیں
+                          </button>
+                        </span>
+                      </div>
+                      <div className="max-h-56 overflow-y-auto overscroll-contain rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
+                        {filtered.length === 0 && <p className="p-3 text-center text-[11px] text-slate-400">کوئی کتاب نہیں ملی</p>}
+                        {filtered.map((b) => {
+                          const checked = pickedIds.includes(b.id);
+                          const out = b.stock <= 0;
+                          return (
+                            <label
+                              key={b.id}
+                              className={`flex items-center gap-2 px-2.5 py-2 text-xs ${
+                                out ? "opacity-40" : "cursor-pointer hover:bg-emerald-50/60"
+                              } ${checked ? "bg-emerald-50" : ""}`}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={out}
+                                checked={checked}
+                                onChange={() => togglePick(b.id)}
+                                className="w-4 h-4 rounded text-emerald-600 shrink-0"
+                              />
+                              <span className="flex-1 min-w-0 truncate text-slate-700">{b.title}</span>
+                              <span className="text-[10px] text-slate-400 shrink-0">
+                                {b.price} روپے | {out ? "ختم" : `اسٹاک ${b.stock}`}
+                              </span>
+                              {checked && (
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max={b.stock}
+                                  value={pickQty[b.id] ?? "1"}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => setPickQty({ ...pickQty, [b.id]: e.target.value })}
+                                  className="w-12 rounded-md border border-slate-300 p-1 text-center text-xs shrink-0"
+                                  aria-label="تعداد"
+                                />
+                              )}
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={addPickedBooks}
+                        disabled={pickedIds.length === 0}
+                        className="mt-2 w-full bg-emerald-600 text-white px-3 py-2.5 rounded-lg text-xs font-bold hover:bg-emerald-700 transition disabled:opacity-40"
+                      >
+                        ➕ منتخب کتابیں بل میں شامل کریں ({pickedIds.length})
+                      </button>
+                      {pickMsg && <p className="mt-1.5 text-[11px] text-slate-600">{pickMsg}</p>}
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="bg-sky-50/60 border border-sky-200 p-3 rounded-lg">

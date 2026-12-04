@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { searchFilter } from "@/lib/search";
 import { BookOpen, Search, MessageCircle, Tag, ShoppingBag, ShoppingCart, Check, Star, MapPin, Phone, X, Globe, Moon, Sun } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import { addToCart, getCartCount } from "@/lib/cart";
@@ -191,11 +192,14 @@ export default function ShopPage() {
   const categories = Array.from(new Set(books.map((b) => b.category).filter(Boolean)));
   const authors = Array.from(new Set(books.map((b) => b.author).filter(Boolean))).sort();
 
+  const searchIds: Set<any> | null = search.trim()
+    ? new Set(searchFilter(books, search, (b) => [b.title, b.author || ""]).map((b) => b.id))
+    : null;
+
   const filteredBooks = books.filter((b) => {
     const matchesSearch =
       !search ||
-      b.title.toLowerCase().includes(search.toLowerCase()) ||
-      (b.author || "").toLowerCase().includes(search.toLowerCase());
+      (searchIds !== null && searchIds.has(b.id));
     const matchesCategory = !filterCategory || b.category === filterCategory;
     const matchesAuthor = !filterAuthor || b.author === filterAuthor;
     return matchesSearch && matchesCategory && matchesAuthor;

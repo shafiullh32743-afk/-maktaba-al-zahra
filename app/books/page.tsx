@@ -2,6 +2,7 @@
 
 import { useState, useEffect, ChangeEvent, Suspense } from "react";
 import Link from "next/link";
+import { searchFilter } from "@/lib/search";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import {
@@ -870,12 +871,12 @@ function BooksPageInner() {
     setShowWishlistOnly(false);
   };
 
+  const searchIds: Set<any> | null = search.trim()
+    ? new Set(searchFilter(books, search, (b) => [b.title || "", b.author || ""]).map((b) => b.id))
+    : null;
+
   const filteredBooks = books.filter((book) => {
-    const searchTerm = search.trim().toLowerCase();
-    const matchesSearch =
-      searchTerm === "" ||
-      (book.title || "").toLowerCase().includes(searchTerm) ||
-      (book.author || "").toLowerCase().includes(searchTerm);
+    const matchesSearch = searchIds === null || searchIds.has(book.id);
     const matchesCategory = filterCategory ? book.category === filterCategory : true;
     const matchesAuthor = filterAuthor ? book.author === filterAuthor : true;
     const matchesLanguage = filterLanguage ? (book.language || "اردو") === filterLanguage : true;
