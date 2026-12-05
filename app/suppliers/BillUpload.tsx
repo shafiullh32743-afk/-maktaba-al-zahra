@@ -139,6 +139,7 @@ export default function BillUpload({
   const [billNo, setBillNo] = useState("");
   const [billTotal, setBillTotal] = useState(0);
   const [allDisc, setAllDisc] = useState("");
+  const [costOnly, setCostOnly] = useState(false); // پرانا بل: صرف خرید قیمت، سٹاک نہیں
   const [result, setResult] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -227,11 +228,11 @@ export default function BillUpload({
     );
 
   const total = rows.reduce((s, r) => s + (parseInt(r.qty) || 0) * (parseFloat(r.cost) || 0), 0);
-  const validRows = rows.filter((r) => r.title.trim() && (parseInt(r.qty) || 0) > 0);
+  const validRows = rows.filter((r) => r.title.trim() && (costOnly ? (parseFloat(r.cost) || 0) > 0 : (parseInt(r.qty) || 0) > 0));
 
   const save = async () => {
     if (validRows.length === 0) {
-      setError("کم از کم ایک کتاب کی تعداد لکھیں");
+      setError(costOnly ? "کم از کم ایک کتاب کی خرید قیمت لکھیں" : "کم از کم ایک کتاب کی تعداد لکھیں");
       return;
     }
     setStage("saving");
@@ -249,10 +250,13 @@ export default function BillUpload({
         if (bookId !== null) {
           const { data: row, error: rErr } = await supabase.from("books").select("stock").eq("id", bookId).single();
           if (rErr || !row) throw new Error(rErr?.message || "کتاب نہیں ملی: " + r.title);
-          const patch: Record<string, number | string> = { stock: (Number(row.stock) || 0) + qty };
+          const patch: Record<string, number | string> = {};
+          if (!costOnly) patch.stock = (Number(row.stock) || 0) + qty;
           if (cost > 0) patch.cost_price = cost;
-          const { error: uErr } = await supabase.from("books").update(patch).eq("id", bookId);
-          if (uErr) throw new Error(uErr.message);
+          if (Object.keys(patch).length > 0) {
+            const { error: uErr } = await supabase.from("books").update(patch).eq("id", bookId);
+            if (uErr) throw new Error(uErr.message);
+          }
           added++;
         } else {
           const { data: createdBook, error: cErr } = await supabase
@@ -264,7 +268,7 @@ export default function BillUpload({
               language: "اردو",
               price: parseFloat(r.sale) || 0,
               weight: 1,
-              stock: qty,
+              stock: costOnly ? 0 : qty,
               cost_price: cost,
             })
             .select("id")
@@ -292,6 +296,14 @@ export default function BillUpload({
           received_qty: qty,
           unit_price: cost > 0 ? cost : null,
         });
+      }
+
+      // پرانا بل: صرف خرید قیمت درج ہوئی، نہ سٹاک بڑھا نہ سپلائر کا حساب
+      if (costOnly) {
+        setResult(`✅ ${added} کتابوں کی خرید قیمت درج ہو گئی${created > 0 ? `، ${created} نئی کتابیں (سٹاک 0 کے ساتھ) بن گئیں` : ""}۔ سٹاک اور سپلائر کا حساب نہیں بدلا۔`);
+        setStage("done");
+        onDone();
+        return;
       }
 
       // سپلائر کے حساب کے لیے موصول شدہ بل کا ریکارڈ
@@ -371,6 +383,13 @@ export default function BillUpload({
             <p className="text-xs text-slate-500 mb-2">
               {rows.length} کتابیں ملیں۔ غلطی ہو تو خانے میں ٹھیک کریں۔ <b className="text-emerald-700">✅ موجود</b> کتاب کا سٹاک بڑھے گا، <b className="text-sky-700">🆕 نئی</b> کتاب خود بنے گی۔
             </p>
+            <label className="mb-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 p-2.5 text-xs text-sky-900 leading-relaxed cursor-pointer">
+              <input type="checkbox" className="mt-0.5" checked={costOnly} onChange={(e) => setCostOnly(e.target.checked)} />
+              <span>
+                🗂 <b>پرانا بل — صرف خرید قیمت درج کریں</b><br />
+                نشان لگانے پر کتابوں کا سٹاک نہیں بڑھے گا اور سپلائر کے حساب میں بھی رقم نہیں جڑے گی؛ صرف ہر کتاب کی خرید قیمت محفوظ ہوگی۔
+              </span>
+            </label>
             <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs">
               <span className="font-semibold text-amber-800">🏷 پورے بل پر ڈسکاؤنٹ %</span>
               <input
@@ -450,7 +469,7 @@ export default function BillUpload({
                 disabled={stage === "saving"}
                 className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition disabled:opacity-50"
               >
-                {stage === "saving" ? "محفوظ ہو رہا ہے..." : "✅ محفوظ کریں اور سٹاک میں شامل کریں"}
+                {stage === "saving" ? "محفوظ ہو رہا ہے..." : costOnly ? "✅ صرف خرید قیمت درج کریں" : "✅ محفوظ کریں اور سٹاک میں شامل کریں"}
               </button>
             </div>
           </div>

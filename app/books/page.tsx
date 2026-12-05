@@ -1927,6 +1927,7 @@ ${itemsList}
     { href: "/customers", label: t.customers, icon: Users },
     { href: "/invoices", label: t.invoices, icon: Receipt },
     { href: "/debts", label: "قرض", icon: Banknote },
+    { href: "/zakat", label: "زکوٰۃ", icon: Moon },
     { href: "/suppliers", label: t.suppliers, icon: Truck },
     { href: "/returns", label: t.returns, icon: RotateCcw },
     { href: "/reviews", label: t.reviews, icon: Star },

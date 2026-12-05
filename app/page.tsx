@@ -24,13 +24,15 @@ import {
   ArrowUpRight,
   Sun,
   Moon,
+  Eye,
+  EyeOff,
   Globe,
   ShoppingBag,
   Download,
   Plus,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
-import ZakatBanner from "./ZakatBanner";
+import ZakatCard from "./ZakatCard";
 import { isOnSale, saleActive } from "@/lib/sale";
 import { getCartCount } from "@/lib/cart";
 
@@ -489,6 +491,20 @@ function HBars({ items, dark }: { items: { label: string; value: number; shown: 
 
 export default function DashboardPage() {
   const [darkMode, setDarkMode] = useState(false);
+  const [hideProfit, setHideProfit] = useState(false);
+  useEffect(() => {
+    try {
+      setHideProfit(localStorage.getItem("maktaba-hide-profit") === "1");
+    } catch {}
+  }, []);
+  const toggleHideProfit = () => {
+    const v = !hideProfit;
+    setHideProfit(v);
+    try {
+      localStorage.setItem("maktaba-hide-profit", v ? "1" : "0");
+    } catch {}
+  };
+  const blurP = hideProfit ? "blur-md select-none pointer-events-none" : "";
   const [lang, setLang] = useState<"ur" | "en">("ur");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -1394,7 +1410,7 @@ export default function DashboardPage() {
               {isAdmin && (
                 <>
                   {/* مرکزی کارڈ */}
-                  <ZakatBanner />
+                  <ZakatCard />
                   <div
                     className={`relative overflow-hidden rounded-3xl p-5 md:p-7 border ${
                       darkMode
@@ -1411,8 +1427,7 @@ export default function DashboardPage() {
                             {L("اس مہینے کا خالص نفع", "Net Profit This Month")} — {(lang === "ur" ? monthNamesUr : monthNamesEn)[now.getMonth()]}
                           </p>
                           <p className="mt-2 text-3xl md:text-5xl font-extrabold tracking-tight" dir="ltr">
-                            {thisMonthProfit < 0 ? "-" : ""}
-                            {money(Math.abs(thisMonthProfit))}
+                            {hideProfit ? "Rs ••••••" : `${thisMonthProfit < 0 ? "-" : ""}${money(Math.abs(thisMonthProfit))}`}
                           </p>
                           <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
                             <span className="flex items-center gap-1.5 opacity-80">
@@ -1423,9 +1438,18 @@ export default function DashboardPage() {
                             </span>
                           </div>
                         </div>
-                        <span className="p-3 rounded-2xl bg-white/70 text-emerald-600 shadow-sm">
-                          <TrendingUp size={22} />
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={toggleHideProfit}
+                            title={hideProfit ? "نفع دکھائیں" : "نفع چھپائیں"}
+                            className="p-3 rounded-2xl bg-white/70 text-slate-600 hover:bg-white shadow-sm"
+                          >
+                            {hideProfit ? <Eye size={22} /> : <EyeOff size={22} />}
+                          </button>
+                          <span className="p-3 rounded-2xl bg-white/70 text-emerald-600 shadow-sm">
+                            <TrendingUp size={22} />
+                          </span>
+                        </div>
                       </div>
 
                       <div className="mt-5 grid grid-cols-2 md:grid-cols-5 gap-2.5">
@@ -1447,7 +1471,7 @@ export default function DashboardPage() {
 
                       <div className="mt-2.5 grid grid-cols-2 md:grid-cols-4 gap-2.5">
                         {[
-                          ["📊", L("نفع کا تناسب", "Profit margin"), marginPct === null ? "—" : `${marginPct.toFixed(1)}%`],
+                          ["📊", L("نفع کا تناسب", "Profit margin"), hideProfit ? "••••" : marginPct === null ? "—" : `${marginPct.toFixed(1)}%`],
                           ["🔮", L("مہینہ ختم تک متوقع فروخت", "Projected month sales"), money(projectedSales)],
                           ["🏆", L("بہترین دن", "Best day"), bestDayNo ? `${bestDayNo} • ${money(bestDayRev)}` : "—"],
                           ["📅", L("روزانہ اوسط فروخت", "Avg. per day"), money(avgPerDay)],
@@ -1567,7 +1591,7 @@ export default function DashboardPage() {
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                       {[
                         { label: L("آج کی فروخت", "Today's sales"), value: money(todayV.revenue), sub: yV.revenue > 0 ? L(`کل: ${money(yV.revenue)}`, `Yesterday: ${money(yV.revenue)}`) : L("کل کوئی فروخت نہیں", "None yesterday"), tone: "bg-emerald-50 text-emerald-600", icon: "💵" },
-                        { label: L("آج کا نفع", "Today's profit"), value: money(todayV.revenue - todayV.cost - todayExpense), sub: L("خرچہ نکال کر", "after expenses"), tone: "bg-teal-50 text-teal-600", icon: "📈" },
+                        { label: L("آج کا نفع", "Today's profit"), value: hideProfit ? "Rs ••••" : money(todayV.revenue - todayV.cost - todayExpense), sub: L("خرچہ نکال کر", "after expenses"), tone: "bg-teal-50 text-teal-600", icon: "📈" },
                         { label: L("آج کے آن لائن آرڈرز", "Online orders today"), value: String(todayOrdersN), sub: L(`نئے: ${newOrderCount}`, `New: ${newOrderCount}`), tone: "bg-sky-50 text-sky-600", icon: "🛒" },
                         { label: L("آج کا خرچہ", "Today's expenses"), value: money(todayExpense), sub: L("دکان کے اخراجات", "shop expenses"), tone: "bg-rose-50 text-rose-500", icon: "💸" },
                       ].map((c) => (
@@ -1592,7 +1616,7 @@ export default function DashboardPage() {
                         [L("کل نسخے", "Total copies"), invUnits.toLocaleString("en-US"), "bg-sky-50 text-sky-700"],
                         [L("خرید کی مالیت", "At cost"), money(invCost), "bg-amber-50 text-amber-700"],
                         [L("فروخت کی مالیت", "At sale price"), money(invSale), "bg-emerald-50 text-emerald-700"],
-                        [L("ممکنہ نفع", "Potential profit"), money(Math.max(0, invSale - invCost)), "bg-violet-50 text-violet-700"],
+                        [L("ممکنہ نفع", "Potential profit"), hideProfit ? "Rs ••••" : money(Math.max(0, invSale - invCost)), "bg-violet-50 text-violet-700"],
                       ].map(([l2, v2, tone]) => (
                         <div key={l2} className={`rounded-2xl p-3 ${tone}`}>
                           <p className="text-[11px] opacity-70">{l2}</p>
@@ -1667,7 +1691,9 @@ export default function DashboardPage() {
                           </span>
                         </div>
                       </div>
-                      <AreaChart days={days30} salesLabel={t.sales} profitLabel={L("نفع", "Profit")} />
+                      <div className={blurP}>
+                        <AreaChart days={days30} salesLabel={t.sales} profitLabel={L("نفع", "Profit")} />
+                      </div>
                     </div>
                     <DonutCard
                       title={L("فروخت کا ذریعہ (اس مہینے)", "Sales Source (this month)")}
@@ -1714,7 +1740,9 @@ export default function DashboardPage() {
                     <div className={`lg:col-span-2 rounded-3xl border p-5 ${card}`}>
                       <h3 className={sectionTitle}>{L("اس مہینے نفع کیسے بنا؟", "How this month's profit is built")}</h3>
                       <p className="text-[11px] text-slate-400 mt-0.5 mb-3">{L("فروخت میں سے لاگت اور اخراجات نکل کر خالص نفع", "Sales minus cost and expenses = net profit")}</p>
-                      <WaterfallChart sales={thisMonthRevenue} cost={thisMonthCost} expense={thisMonthExpenseTotal} labels={[t.sales, t.cost, t.expenseLabel, L("نفع", "Profit")]} dark={darkMode} />
+                      <div className={blurP}>
+                        <WaterfallChart sales={thisMonthRevenue} cost={thisMonthCost} expense={thisMonthExpenseTotal} labels={[t.sales, t.cost, t.expenseLabel, L("نفع", "Profit")]} dark={darkMode} />
+                      </div>
                     </div>
                     <div className={`rounded-3xl border p-5 ${card}`}>
                       <h3 className={`${sectionTitle} mb-3`}>{L("کاروبار کی صحت", "Business Health")}</h3>
@@ -1794,6 +1822,7 @@ export default function DashboardPage() {
                         <h3 className={sectionTitle}>{L("پچھلے 6 مہینے: فروخت، اخراجات اور نفع", "Last 6 Months: Sales, Expenses & Profit")}</h3>
                         <Link href="/reports" className={linkCls}>{L("تفصیلی رپورٹ", "Detailed report")}</Link>
                       </div>
+                      <div className={blurP}>
                       <ComboChart
                         months={sixMonths}
                         names={sixMonths.map((m) => (lang === "ur" ? monthNamesUr : monthNamesEn)[m.month].slice(0, lang === "ur" ? 6 : 3))}
@@ -1802,6 +1831,7 @@ export default function DashboardPage() {
                         profitLabel={L("نفع (نیچے فیصد)", "Profit (margin % below)")}
                         dark={darkMode}
                       />
+                      </div>
                     </div>
 
                     <div className={`rounded-3xl border p-5 ${card}`}>

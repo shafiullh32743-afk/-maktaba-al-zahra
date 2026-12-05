@@ -9,6 +9,8 @@ import {
   PenLine,
   FolderTree,
   Receipt,
+  Banknote,
+  Moon,
   Users,
   ShoppingCart,
   Truck,
@@ -143,6 +145,7 @@ export default function InvoicesPage() {
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [walkInName, setWalkInName] = useState("");
   const [remarks, setRemarks] = useState("");
+  const [isZakat, setIsZakat] = useState(false);
   const [selectedItems, setSelectedItems] = useState<SelectedItem[]>([]);
   const selectedItemsRef = useRef<SelectedItem[]>([]);
   selectedItemsRef.current = selectedItems;
@@ -518,6 +521,7 @@ export default function InvoicesPage() {
     setSelectedCustomerId("");
     setWalkInName("");
     setRemarks("");
+    setIsZakat(false);
     setSelectedItems([]);
     setManualSubtotal("");
     setDiscountAmount("0");
@@ -606,6 +610,17 @@ export default function InvoicesPage() {
         }
       }
 
+      // زکوٰۃ کی نیت والا بل: بل کی رقم خود زکوٰۃ کی ادائیگی میں شمار ہو
+      if (isZakat && total > 0) {
+        const { error: zErr } = await supabase.from("zakat_payments").insert({
+          amount: total,
+          note: `بل ${newInvoice.invoice_number || newInvoice.id}${remarks.trim() ? " · " + remarks.trim() : ""}`,
+          counts: true,
+          invoice_id: newInvoice.id,
+        });
+        if (zErr) alert("بل محفوظ ہو گیا مگر زکوٰۃ میں درج نہیں ہوا: " + zErr.message + "\n(zakat-setup3.sql چلائی ہے؟)");
+      }
+
       setSaving(false);
       setShowModal(false);
       resetForm();
@@ -617,6 +632,8 @@ export default function InvoicesPage() {
   };
 
   const handleDelete = async (id: number) => {
+    // اس بل سے بنی ہوئی زکوٰۃ کی ادائیگی (جو ابھی سال میں شمار نہ ہوئی) بھی ہٹائیں
+    await supabase.from("zakat_payments").delete().eq("invoice_id", id).eq("settled", false);
     await supabase.from("invoices").delete().eq("id", id);
     setConfirmDeleteId(null);
     fetchData();
@@ -938,6 +955,8 @@ export default function InvoicesPage() {
     { href: "/returns", label: "واپسی/خراب", icon: RotateCcw },
     { href: "/reviews", label: "ریویوز", icon: Star },
     { href: "/low-stock", label: "کم سٹاک", icon: PackageMinus },
+    { href: "/debts", label: "قرض", icon: Banknote },
+    { href: "/zakat", label: "زکوٰۃ", icon: Moon },
     { href: "/expenses", label: "اخراجات", icon: Wallet },
   ];
 
@@ -1499,6 +1518,13 @@ export default function InvoicesPage() {
                   className="w-full rounded-lg border border-slate-200 p-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
               </div>
+
+              <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900 leading-relaxed cursor-pointer">
+                <input type="checkbox" className="mt-0.5" checked={isZakat} onChange={(e) => setIsZakat(e.target.checked)} />
+                <span>
+                  🌙 <b>یہ بل زکوٰۃ کی نیت سے ہے</b> — بل کی کل رقم خود زکوٰۃ کی ادا شدہ رقم میں شمار ہو جائے گی
+                </span>
+              </label>
 
               <div className="bg-emerald-50/60 border border-emerald-200 p-3 rounded-lg">
                 <label className="text-xs font-bold text-emerald-800 mb-1.5 block">
