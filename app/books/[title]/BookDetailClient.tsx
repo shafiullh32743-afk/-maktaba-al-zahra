@@ -210,11 +210,19 @@ export default function BookDetailClient({ initialBook, initialReviews, initialR
     }
   };
 
+  // آرڈر بٹن: کتاب ٹوکری میں ڈال کر سیدھا آرڈر فارم (ٹوکری) پر لے جائیں
   const handleWhatsAppOrder = () => {
     if (!book) return;
-    const message = "Assalam o Alaikum! Main yeh kitab khareedna chahta hoon: " + book.title + (qty > 1 ? " (" + qty + " copies)" : "") + " — " + window.location.href;
-    const url = "https://wa.me/923055232889?text=" + encodeURIComponent(message);
-    window.open(url, "_blank");
+    for (let i = 0; i < qty; i++) addToCart({
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      price: effectivePrice(book) || book.price,
+      slug: book.slug,
+      image_url: book.image_url,
+      weight: book.weight,
+    });
+    router.push("/cart");
   };
 
   const handleShare = () => {
@@ -619,7 +627,7 @@ export default function BookDetailClient({ initialBook, initialReviews, initialR
                       </div>
                       <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
                         <Gift size={15} className="text-blue-600 shrink-0" />
-                        کیش آن ڈلیوری اور واٹس ایپ پر آرڈر کی سہولت
+                        کیش آن ڈلیوری اور آن لائن آرڈر کی سہولت
                       </div>
                     </div>
 
@@ -659,7 +667,7 @@ export default function BookDetailClient({ initialBook, initialReviews, initialR
                           onClick={handleWhatsAppOrder}
                           className="flex-1 bg-gradient-to-l from-emerald-600 to-teal-500 hover:opacity-90 text-white font-bold py-3 px-5 rounded-2xl flex items-center justify-center gap-2 text-sm shadow-md shadow-emerald-600/20 transition"
                         >
-                          <MessageCircle size={16} /> واٹس ایپ پر آرڈر کریں
+                          <ShoppingCart size={16} /> ابھی آرڈر کریں
                         </button>
                       </div>
                     )}
@@ -805,8 +813,8 @@ export default function BookDetailClient({ initialBook, initialReviews, initialR
             <button onClick={handleAddToCart} className="flex-1 bg-blue-600 text-white font-bold text-xs py-3 rounded-2xl">
               {addedToCart ? "شامل ہو گئی ✓" : "ٹوکری میں شامل کریں"}
             </button>
-            <button onClick={handleWhatsAppOrder} className="p-3 rounded-2xl bg-emerald-600 text-white" aria-label="واٹس ایپ">
-              <MessageCircle size={18} />
+            <button onClick={handleWhatsAppOrder} className="p-3 rounded-2xl bg-emerald-600 text-white" aria-label="ابھی آرڈر کریں">
+              <ShoppingCart size={18} />
             </button>
           </div>
         )}

@@ -30,6 +30,7 @@ import {
   Plus,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
+import ZakatBanner from "./ZakatBanner";
 import { isOnSale, saleActive } from "@/lib/sale";
 import { getCartCount } from "@/lib/cart";
 
@@ -1029,6 +1030,7 @@ export default function DashboardPage() {
     { href: "/customers", label: t.customers, icon: Users, badge: 0 },
     { href: "/invoices", label: t.bills, icon: Receipt, badge: 0 },
     { href: "/debts", label: L("قرض", "Debts"), icon: Banknote, badge: 0 },
+    { href: "/zakat", label: L("زکوٰۃ", "Zakat"), icon: Moon, badge: 0 },
     { href: "/suppliers", label: t.suppliers, icon: Truck, badge: 0 },
     { href: "/returns", label: t.returns, icon: RotateCcw, badge: 0 },
     { href: "/reviews", label: t.reviews, icon: Star, badge: 0 },
@@ -1392,6 +1394,7 @@ export default function DashboardPage() {
               {isAdmin && (
                 <>
                   {/* مرکزی کارڈ */}
+                  <ZakatBanner />
                   <div
                     className={`relative overflow-hidden rounded-3xl p-5 md:p-7 border ${
                       darkMode

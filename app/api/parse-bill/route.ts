@@ -5,10 +5,11 @@ export const maxDuration = 60;
 
 const PROMPT = `You are reading a purchase invoice/bill from a book supplier (Pakistan). The text may be Urdu, Arabic or English, printed or handwritten.
 Extract every purchased book line. Return ONLY valid JSON, no explanation, in exactly this shape:
-{"supplier_name":"","invoice_no":"","invoice_date":"","bill_total":0,"items":[{"title":"","author":"","quantity":0,"unit_price":0}]}
+{"supplier_name":"","invoice_no":"","invoice_date":"","bill_total":0,"bill_discount_percent":0,"items":[{"title":"","author":"","quantity":0,"unit_price":0,"discount_percent":0}]}
 Rules:
 - Keep book titles and author names exactly in the original language/script as written. Do not translate.
-- quantity: whole number of copies purchased. unit_price: purchase rate PER COPY in rupees. If only a line total is shown, divide it by quantity.
+- quantity: whole number of copies purchased. unit_price: the printed rate PER COPY in rupees BEFORE any discount. If only a line total is shown, divide it by quantity.
+- discount_percent: the discount percentage for that line if the bill prints one (e.g. 30 for 30%). If the bill shows only one overall discount percentage for the whole bill, put it in bill_discount_percent and leave line discount_percent 0. If the bill already shows the final net rate/amount after discount, use that net rate as unit_price and use 0 for the percentages. Never apply the discount yourself to unit_price.
 - If the author is not written on the bill, use an empty string.
 - Use Western digits (0-9) for all numbers. Do not include currency symbols.
 - Skip rows that are not books (totals, discount, freight, previous balance, headings).
@@ -81,6 +82,7 @@ export async function POST(request: Request) {
         author: String(it.author ?? "").trim(),
         quantity: Math.max(0, Math.round(Number(it.quantity) || 0)),
         unit_price: Math.max(0, Number(it.unit_price) || 0),
+        discount_percent: Math.min(100, Math.max(0, Number(it.discount_percent) || 0)),
       }))
       .filter((it: { title: string }) => it.title);
 
@@ -89,6 +91,7 @@ export async function POST(request: Request) {
       supplier_name: String(parsed.supplier_name ?? ""),
       invoice_no: String(parsed.invoice_no ?? ""),
       bill_total: Number(parsed.bill_total) || 0,
+      bill_discount_percent: Math.min(100, Math.max(0, Number(parsed.bill_discount_percent) || 0)),
       items,
     });
   } catch {

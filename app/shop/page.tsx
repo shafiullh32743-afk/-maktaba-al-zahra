@@ -115,7 +115,7 @@ export default function ShopPage() {
       outOfStock: "سٹاک ختم",
       addedToCart: "ٹوکری میں شامل ہو گئی",
       addToCart: "ٹوکری میں شامل کریں",
-      orderOnWhatsApp: "سیدھا واٹس ایپ پر آرڈر کریں",
+      orderOnWhatsApp: "ابھی آرڈر کریں",
       writeReview: "ریویو لکھیں",
       footerDesc: "آن لائن اسلامک بک سٹور جہاں تمام دینی، علمی وادبی کتب مناسب قیمت پر دستیاب ہیں۔",
       address: "پتہ",
@@ -159,7 +159,7 @@ export default function ShopPage() {
       outOfStock: "Out of Stock",
       addedToCart: "Added to Cart",
       addToCart: "Add to Cart",
-      orderOnWhatsApp: "Order Directly on WhatsApp",
+      orderOnWhatsApp: "Order Now",
       writeReview: "Write a Review",
       footerDesc: "Online Islamic bookstore offering religious and literary books at affordable prices.",
       address: "Address",
@@ -212,10 +212,18 @@ export default function ShopPage() {
     return { avg: avg.toFixed(1), count: bookReviews.length };
   };
 
+  // آرڈر بٹن: کتاب ٹوکری میں ڈال کر سیدھا آرڈر فارم (ٹوکری) پر لے جائیں
   const handleWhatsAppOrder = (book: Book) => {
-    const message = "السلام علیکم! میں یہ کتاب خریدنا چاہتا ہوں مجھے اس كے بارے میں مزید معلومات مل سكتی ہیں؟: " + book.title;
-    const url = "https://wa.me/923055232889?text=" + encodeURIComponent(message);
-    window.open(url, "_blank");
+    addToCart({
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      price: effectivePrice(book) || book.price,
+      slug: book.slug,
+      image_url: book.image_url,
+      weight: book.weight,
+    });
+    window.location.href = "/cart";
   };
 
   const handleAddToCart = (book: Book) => {
@@ -648,9 +656,9 @@ export default function ShopPage() {
                   <button
                     onClick={() => handleWhatsAppOrder(book)}
                     disabled={outOfStock}
-                    className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-lg bg-[#25D366] text-white py-2 text-xs font-semibold hover:bg-[#20BD5A] transition disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-white py-2 text-xs font-semibold hover:bg-emerald-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    <MessageCircle size={14} />
+                    <ShoppingCart size={14} />
                     {t.orderOnWhatsApp}
                   </button>
 

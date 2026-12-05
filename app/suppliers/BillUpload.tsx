@@ -20,7 +20,9 @@ interface Row {
   title: string;
   author: string;
   qty: string;
-  cost: string;
+  list: string; // بل پر چھپی اصل قیمت (ڈسکاؤنٹ سے پہلے)
+  disc: string; // ڈسکاؤنٹ فیصد
+  cost: string; // اصل خرید قیمت (ڈسکاؤنٹ کے بعد)
   sale: string;
   bookId: number | null;
   matchTitle: string;
@@ -37,6 +39,14 @@ function normalize(s: string) {
     .replace(/ۂ/g, "ہ")
     .replace(/[أإآٱ]/g, "ا")
     .replace(/[\s\u200c\u200d.,،؛؟!"'()\[\]\-_/\\:;]/g, "");
+}
+
+// ڈسکاؤنٹ کے بعد خرید قیمت
+function netCost(list: string, disc: string) {
+  const l = parseFloat(list) || 0;
+  const d = Math.min(100, Math.max(0, parseFloat(disc) || 0));
+  if (!l) return "";
+  return String(Math.round(l * (1 - d / 100) * 100) / 100);
 }
 
 function bigrams(s: string) {
@@ -128,6 +138,7 @@ export default function BillUpload({
   const [rows, setRows] = useState<Row[]>([]);
   const [billNo, setBillNo] = useState("");
   const [billTotal, setBillTotal] = useState(0);
+  const [allDisc, setAllDisc] = useState("");
   const [result, setResult] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -152,7 +163,7 @@ export default function BillUpload({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mediaType, data }),
       });
-      let json: { ok?: boolean; error?: string; items?: { title: string; author: string; quantity: number; unit_price: number }[]; invoice_no?: string; bill_total?: number } = {};
+      let json: { ok?: boolean; error?: string; items?: { title: string; author: string; quantity: number; unit_price: number; discount_percent?: number }[]; invoice_no?: string; bill_total?: number; bill_discount_percent?: number } = {};
       try {
         json = await res.json();
       } catch {
@@ -168,11 +179,15 @@ export default function BillUpload({
       setRows(
         items.map((it) => {
           const m = findMatch(it.title, allBooks);
+          const lineDisc = it.discount_percent || json.bill_discount_percent || 0;
+          const listStr = it.unit_price ? String(it.unit_price) : "";
           return {
             title: it.title,
             author: it.author || m?.author || "",
             qty: String(it.quantity || 1),
-            cost: it.unit_price ? String(it.unit_price) : "",
+            list: listStr,
+            disc: lineDisc ? String(lineDisc) : "",
+            cost: netCost(listStr, lineDisc ? String(lineDisc) : "") || listStr,
             sale: "",
             bookId: m ? m.id : null,
             matchTitle: m ? m.title : "",
@@ -181,6 +196,7 @@ export default function BillUpload({
       );
       setBillNo(json.invoice_no || "");
       setBillTotal(Number(json.bill_total) || 0);
+      setAllDisc(json.bill_discount_percent ? String(json.bill_discount_percent) : "");
       setStage("review");
     } catch (e) {
       setError((e as Error).message);
@@ -189,6 +205,26 @@ export default function BillUpload({
   };
 
   const upd = (i: number, patch: Partial<Row>) => setRows((prev) => prev.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  // کسی خانے میں اصل قیمت یا ڈسکاؤنٹ بدلیں تو خرید قیمت خود بدل جائے
+  const updPrice = (i: number, patch: Partial<Row>) =>
+    setRows((prev) =>
+      prev.map((r, j) => {
+        if (j !== i) return r;
+        const n = { ...r, ...patch };
+        const c = netCost(n.list, n.disc);
+        return c ? { ...n, cost: c } : n;
+      })
+    );
+
+  const applyAllDisc = () =>
+    setRows((prev) =>
+      prev.map((r) => {
+        const n = { ...r, disc: allDisc };
+        const c = netCost(n.list || n.cost, n.disc);
+        return c ? { ...n, list: n.list || n.cost, cost: c } : n;
+      })
+    );
 
   const total = rows.reduce((s, r) => s + (parseInt(r.qty) || 0) * (parseFloat(r.cost) || 0), 0);
   const validRows = rows.filter((r) => r.title.trim() && (parseInt(r.qty) || 0) > 0);
@@ -335,6 +371,22 @@ export default function BillUpload({
             <p className="text-xs text-slate-500 mb-2">
               {rows.length} کتابیں ملیں۔ غلطی ہو تو خانے میں ٹھیک کریں۔ <b className="text-emerald-700">✅ موجود</b> کتاب کا سٹاک بڑھے گا، <b className="text-sky-700">🆕 نئی</b> کتاب خود بنے گی۔
             </p>
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs">
+              <span className="font-semibold text-amber-800">🏷 پورے بل پر ڈسکاؤنٹ %</span>
+              <input
+                className="w-20 rounded-lg border border-amber-200 p-1.5 text-xs bg-white"
+                type="number"
+                min={0}
+                max={100}
+                value={allDisc}
+                onChange={(e) => setAllDisc(e.target.value)}
+                placeholder="مثلاً 30"
+              />
+              <button onClick={applyAllDisc} className="rounded-lg bg-amber-600 text-white px-3 py-1.5 font-semibold">
+                سب پر لگائیں
+              </button>
+              <span className="text-[11px] text-amber-700 w-full">اصل قیمت اور فیصد درج ہو تو خرید قیمت خود حساب ہو جائے گی۔ ہر کتاب کا فیصد الگ بھی بدل سکتے ہیں۔</span>
+            </div>
             <div className="space-y-2.5">
               {rows.map((r, i) => (
                 <div key={i} className="rounded-xl border border-slate-200 p-2.5 bg-slate-50/50">
@@ -365,10 +417,12 @@ export default function BillUpload({
                       })()
                     )}
                   </div>
-                  <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
                     <input className={inputCls} value={r.author} onChange={(e) => upd(i, { author: e.target.value })} placeholder="مصنف" />
                     <input className={inputCls} type="number" min={0} value={r.qty} onChange={(e) => upd(i, { qty: e.target.value })} placeholder="تعداد" />
-                    <input className={inputCls} type="number" min={0} value={r.cost} onChange={(e) => upd(i, { cost: e.target.value })} placeholder="خرید قیمت" />
+                    <input className={inputCls} type="number" min={0} value={r.list} onChange={(e) => updPrice(i, { list: e.target.value })} placeholder="بل پر قیمت" />
+                    <input className={inputCls} type="number" min={0} max={100} value={r.disc} onChange={(e) => updPrice(i, { disc: e.target.value })} placeholder="ڈسکاؤنٹ %" />
+                    <input className={`${inputCls} font-bold text-emerald-700`} type="number" min={0} value={r.cost} onChange={(e) => upd(i, { cost: e.target.value })} placeholder="اصل خرید قیمت" />
                     {r.bookId === null ? (
                       <input className={inputCls} type="number" min={0} value={r.sale} onChange={(e) => upd(i, { sale: e.target.value })} placeholder="فروخت قیمت" />
                     ) : (

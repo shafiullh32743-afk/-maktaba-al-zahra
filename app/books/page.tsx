@@ -2,7 +2,7 @@
 
 import { useState, useEffect, ChangeEvent, Suspense } from "react";
 import Link from "next/link";
-import { searchFilter } from "@/lib/search";
+import { searchFilter, normalizeUrdu } from "@/lib/search";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import {
@@ -1944,6 +1944,15 @@ ${itemsList}
     inStockOnly ||
     showWishlistOnly;
 
+  const dupKey = (t: string) => normalizeUrdu(t || "").replace(/[^\p{L}\p{N}]/gu, "");
+  const dupCounts = new Map<string, number>();
+  books.forEach((b) => {
+    const k = dupKey(b.title);
+    if (k) dupCounts.set(k, (dupCounts.get(k) || 0) + 1);
+  });
+  const isDup = (b: Book) => (dupCounts.get(dupKey(b.title)) || 0) > 1;
+  const dupTotal = books.filter((b) => isDup(b)).length;
+
   const shownBooks = (() => {
     const list = filteredBooks.filter((b) => {
       const st = b.stock ?? 0;
@@ -1960,7 +1969,10 @@ ${itemsList}
     else if (sortBy === "priceAsc") arr.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
     else if (sortBy === "priceDesc") arr.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
     else if (sortBy === "stock") arr.sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0));
-    return arr;
+    // ڈبل کتابیں سب سے اوپر، ایک ہی نام والی ساتھ ساتھ
+    const dups = arr.filter((b) => isDup(b));
+    dups.sort((a, b) => dupKey(a.title).localeCompare(dupKey(b.title)) || Number(a.id) - Number(b.id));
+    return [...dups, ...arr.filter((b) => !isDup(b))];
   })();
   const statTotal = books.length;
   const statIn = books.filter((b) => (b.stock ?? 0) > 5).length;
@@ -2410,6 +2422,12 @@ ${itemsList}
             </select>
           </div>
 
+          {dupTotal > 0 && (
+            <div className="mb-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs px-3 py-2">
+              🔎 {dupTotal} کتابیں ڈبل ہیں (سرخ "ڈبل" نشان) — وہ فہرست میں سب سے اوپر ہیں، ایک نام والی ساتھ ساتھ۔
+            </div>
+          )}
+
           {hasActiveFilters && (
             <div className="mb-4 flex items-center gap-2 text-xs text-slate-500">
               <span>{filteredBooks.length} نتائج ملے</span>
@@ -2516,7 +2534,7 @@ ${itemsList}
                         </div>
                       </div>
 
-                      <h3 className={`text-sm font-bold line-clamp-1 mb-0.5 ${darkMode ? "text-white" : "text-slate-800"}`}>{book.title}</h3>
+                      <h3 className={`text-sm font-bold line-clamp-1 mb-0.5 ${darkMode ? "text-white" : "text-slate-800"}`}>{book.title}{isDup(book) && <span className="ms-1 text-[10px] bg-red-500 text-white rounded px-1 py-0.5 align-middle">ڈبل</span>}</h3>
                       <p className="text-xs text-slate-500 truncate mb-2">{book.author}</p>
 
                       <div className="flex items-center gap-1.5 flex-wrap mb-2">
@@ -2657,7 +2675,7 @@ ${itemsList}
                         {book.image_url ? <img src={book.image_url} alt={book.title} loading="lazy" className="w-full h-full object-cover" /> : <BookOpen size={18} className="text-slate-300" />}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className={`text-sm font-bold truncate ${darkMode ? "text-white" : "text-slate-800"}`}>{book.title}</p>
+                        <p className={`text-sm font-bold truncate ${darkMode ? "text-white" : "text-slate-800"}`}>{book.title}{isDup(book) && <span className="ms-1 text-[10px] bg-red-500 text-white rounded px-1 py-0.5">ڈبل</span>}</p>
                         <p className="text-[11px] text-slate-400 truncate">{book.author} • {book.category}</p>
                       </div>
                       <div className="hidden sm:flex items-center gap-1" dir="ltr">

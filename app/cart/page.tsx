@@ -54,8 +54,8 @@ export default function CartPage() {
       totalPrice: "کتابوں کی قیمت",
       deliveryCharge: "ڈیلیوری چارجز",
       grandTotal: "کل مجموعی رقم",
-      checkoutWhatsApp: "واٹس ایپ پر آرڈر مکمل کریں",
-      checkoutNote: "آرڈر مکمل کرنے کے لیے آپ کو واٹس ایپ پر بھیجا جائے گا",
+      checkoutWhatsApp: "آرڈر کنفرم کریں",
+      checkoutNote: "آپ کا آرڈر براہ راست ہمیں موصول ہو جائے گا، ہم فون پر تصدیق کریں گے",
       detailsTitle: "ترسیل کی تفصیلات",
       nameLabel: "آپ کا نام",
       namePlaceholder: "اپنا پورا نام لکھیں",
@@ -69,7 +69,8 @@ export default function CartPage() {
       fillRequired: "براہ کرم نام، فون نمبر اور پتہ درج کریں",
       sending: "آرڈر بھیجا جا رہا ہے...",
       orderSaved: "آپ کا آرڈر موصول ہو گیا ہے",
-      orderSavedNote: "ہم جلد آپ سے رابطہ کریں گے۔ واٹس ایپ پر پیغام بھی بھیج دیں تاکہ آرڈر کی تصدیق ہو جائے۔",
+      orderSavedNote: "ہم جلد آپ کے فون نمبر پر رابطہ کر کے آرڈر کی تصدیق کریں گے۔ شکریہ!",
+      orderFailed: "آرڈر محفوظ نہیں ہو سکا۔ انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔",
       address: "پتہ (Address)",
       addressDetails: "مکتبہ الزہراء، نزد جامعہ الحسنین فیصل آباد، پاکستان",
       paymentTitle: "ادائیگی کا طریقہ کار (Payment Method)",
@@ -93,8 +94,8 @@ export default function CartPage() {
       totalPrice: "Books Total",
       deliveryCharge: "Delivery Charges",
       grandTotal: "Grand Total",
-      checkoutWhatsApp: "Complete Order on WhatsApp",
-      checkoutNote: "You will be redirected to WhatsApp to confirm your order",
+      checkoutWhatsApp: "Confirm Order",
+      checkoutNote: "Your order is sent directly to us; we will confirm by phone",
       detailsTitle: "Delivery Details",
       nameLabel: "Your Name",
       namePlaceholder: "Enter your full name",
@@ -108,7 +109,8 @@ export default function CartPage() {
       fillRequired: "Please enter your name, phone number and address",
       sending: "Sending order...",
       orderSaved: "Your order has been received",
-      orderSavedNote: "We will contact you soon. Please also send the WhatsApp message so we can confirm your order.",
+      orderSavedNote: "We will contact you on your phone number soon to confirm your order. Thank you!",
+      orderFailed: "Could not save your order. Please check your internet and try again.",
       address: "Address",
       addressDetails: "Maktaba Al-Zahra, Near Jamia Al-Hasanain, Faisalabad, Pakistan",
       paymentTitle: "Payment Method",
@@ -157,31 +159,14 @@ export default function CartPage() {
     }
     setSubmitting(true);
 
-    // واٹس ایپ کی ونڈو پہلے ہی کھول لیں تاکہ موبائل براؤزر اسے بلاک نہ کرے
-    const waWindow = window.open("", "_blank");
-
-    let message = lang === "ur" ? "السلام علیکم! میں یہ کتابیں خریدنا چاہتا ہوں:\n\n" : "Assalam-o-Alaikum! I want to order these books:\n\n";
-    cart.forEach((item, i) => {
-      message += `${i + 1}. ${item.title} — ${lang === "ur" ? "مقدار" : "Qty"}: ${item.qty}`;
-      if (item.price) message += ` — ${lang === "ur" ? "قیمت" : "Price"}: Rs ${(item.price * item.qty).toLocaleString()}`;
-      message += "\n";
-    });
-    if (total > 0) {
-      message += `\n${lang === "ur" ? "کتابوں کی قیمت" : "Books Total"}: Rs ${total.toLocaleString()}`;
-    }
-    message += `\n${lang === "ur" ? "ڈیلیوری چارجز" : "Delivery Charges"} (${totalWeight} kg): Rs ${deliveryCharge.toLocaleString()}`;
-    message += `\n${lang === "ur" ? "کل مجموعی رقم" : "Grand Total"}: Rs ${grandTotal.toLocaleString()}`;
-    message += `\n\n${lang === "ur" ? "نام" : "Name"}: ${customerName}`;
-    message += `\n${lang === "ur" ? "فون نمبر" : "Phone"}: ${customerPhone}`;
-    message += `\n${lang === "ur" ? "پتہ" : "Address"}: ${customerAddress}`;
-    message += `\n${lang === "ur" ? "ادائیگی کا طریقہ" : "Payment Method"}: ${
-      paymentMethod === "cod" ? t.paymentCod : t.paymentAdvance
-    }`;
-    const url = "https://wa.me/923055232889?text=" + encodeURIComponent(message);
-
     // آرڈر کو ڈیٹا بیس میں محفوظ کریں (ایڈمن کے آرڈرز صفحے میں نظر آئے گا)
     let saved = false;
     try {
+      const ids = cart.map((item) => item.id);
+      const { data: costRows } = await supabase.from("books").select("id, cost_price").in("id", ids);
+      const costMap = new Map<string, number>(
+        (costRows || []).map((r: { id: string | number; cost_price?: number | null }) => [String(r.id), Number(r.cost_price) || 0])
+      );
       const orderGroup = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const addressWithPayment = `${customerAddress.trim()}\n${lang === "ur" ? "ادائیگی" : "Payment"}: ${
         paymentMethod === "cod" ? t.paymentCod : t.paymentAdvance
@@ -196,7 +181,7 @@ export default function CartPage() {
           customer_address: addressWithPayment,
           status: "نیا",
           book_price: lineTotal,
-          cost_price: 0, // اصل خرید قیمت ڈیٹا بیس خود بھرتا ہے
+          cost_price: (costMap.get(String(item.id)) || 0) * item.qty,
           delivery_charge: index === 0 ? deliveryCharge : 0,
           total_amount: index === 0 ? grandTotal : lineTotal,
           quantity: item.qty,
@@ -218,17 +203,12 @@ export default function CartPage() {
       saved = false;
     }
 
-    // محفوظ ہو یا نہ ہو، واٹس ایپ پر پیغام ضرور جائے تاکہ آرڈر ضائع نہ ہو
-    if (waWindow) {
-      waWindow.location.href = url;
-    } else {
-      window.location.href = url;
-    }
-
     if (saved) {
       clearCart();
       setCart([]);
       setOrderDone(true);
+    } else {
+      alert(t.orderFailed);
     }
     setSubmitting(false);
   };
@@ -468,10 +448,9 @@ export default function CartPage() {
               <button
                 onClick={handleCheckout}
                 disabled={submitting}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] text-white py-3 font-semibold hover:bg-[#20BD5A] transition shadow-sm disabled:opacity-60"
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white py-3 font-semibold hover:bg-emerald-700 transition shadow-sm disabled:opacity-60"
               >
-                <MessageCircle size={18} />
-                {submitting ? t.sending : t.checkoutWhatsApp}
+                ✅ {submitting ? t.sending : t.checkoutWhatsApp}
               </button>
               <p className="text-[11px] text-gray-400 text-center mt-3">
                 {t.checkoutNote}
