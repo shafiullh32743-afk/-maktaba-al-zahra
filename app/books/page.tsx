@@ -3,6 +3,7 @@
 import { useState, useEffect, ChangeEvent, Suspense } from "react";
 import Link from "next/link";
 import { searchFilter, normalizeUrdu } from "@/lib/search";
+import { cacheGet, cacheSet, warmPages } from "@/lib/offline";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import {
@@ -607,6 +608,7 @@ function BooksPageInner() {
 
   const [books, setBooks] = useState<Book[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [offlineSince, setOfflineSince] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
@@ -820,7 +822,21 @@ function BooksPageInner() {
       .select("*")
       .order("id", { ascending: true });
 
-    if (!error && data) {
+    if (error || !data) {
+      // آف لائن: آخری بار محفوظ کتب دکھائیں
+      const c = cacheGet<Book[]>("maktaba-oc-books");
+      if (c) {
+        setBooks(c.v);
+        setOfflineSince(c.t);
+      }
+      setLoaded(true);
+      return;
+    }
+    setOfflineSince(null);
+    cacheSet("maktaba-oc-books", data);
+    warmPages(["/books", "/invoices", "/"]);
+
+    if (data) {
       setBooks(data as Book[]);
 
       const booksWithoutSlug = (data as Book[]).filter((b) => !b.slug);
@@ -2422,6 +2438,12 @@ ${itemsList}
               <option value="stock">سٹاک: کم پہلے</option>
             </select>
           </div>
+
+          {offlineSince !== null && (
+            <div className="mb-3 rounded-xl bg-slate-800 text-white text-xs px-3 py-2">
+              📴 آف لائن — یہ کتابیں آخری بار ({new Date(offlineSince).toLocaleString("en-GB")}) محفوظ ہوئی تھیں۔ تبدیلی/اضافہ نیٹ آنے پر کریں۔
+            </div>
+          )}
 
           {dupTotal > 0 && (
             <div className="mb-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs px-3 py-2">

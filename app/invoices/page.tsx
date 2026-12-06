@@ -33,6 +33,7 @@ import {
   Camera,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
+import { cacheGet, cacheSet, warmPages, isNetworkError, readQueue, writeQueue, QueuedInvoice } from "@/lib/offline";
 
 interface Customer {
   id: number;
@@ -75,6 +76,7 @@ interface Invoice {
   walk_in_name?: string;
   remarks?: string;
   customers?: { name: string; phone?: string; address?: string; email?: string };
+  pending?: boolean; // آف لائن بنا، سنک باقی
 }
 
 interface LineItem {
@@ -146,6 +148,10 @@ export default function InvoicesPage() {
   const [walkInName, setWalkInName] = useState("");
   const [remarks, setRemarks] = useState("");
   const [isZakat, setIsZakat] = useState(false);
+  const [online, setOnline] = useState(true);
+  const [queueN, setQueueN] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
   const [selectedItems, setSelectedItems] = useState<SelectedItem[]>([]);
   const selectedItemsRef = useRef<SelectedItem[]>([]);
   selectedItemsRef.current = selectedItems;
@@ -194,30 +200,147 @@ export default function InvoicesPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
+  // قطار میں موجود بلوں کو فہرست کے لیے عارضی بل بنائیں
+  const pendingToInvoices = (q: QueuedInvoice[]): Invoice[] =>
+    q.map((x) => ({
+      id: x.tempId,
+      invoice_number: String(x.invoiceData.invoice_number || ""),
+      customer_id: (x.invoiceData.customer_id as number | null) ?? null,
+      subtotal: Number(x.invoiceData.subtotal) || 0,
+      discount_amount: Number(x.invoiceData.discount_amount) || 0,
+      total_amount: Number(x.invoiceData.total_amount) || 0,
+      payment_status: (x.invoiceData.payment_status as Invoice["payment_status"]) || "unpaid",
+      amount_paid: Number(x.invoiceData.amount_paid) || 0,
+      due_date: (x.invoiceData.due_date as string | null) ?? null,
+      created_at: x.createdAt,
+      walk_in_name: (x.invoiceData.walk_in_name as string | undefined) || undefined,
+      remarks: (x.invoiceData.remarks as string | undefined) || undefined,
+      pending: true,
+    }));
+
+  // جو بل ابھی سنک نہیں ہوئے ان کا سٹاک مقامی فہرست سے بھی گھٹا دیں
+  const applyQueueToBooks = (list: Book[], q: QueuedInvoice[]): Book[] => {
+    const used = new Map<number, number>();
+    q.forEach((x) => x.lines.forEach((l) => l.book_id !== null && used.set(l.book_id, (used.get(l.book_id) || 0) + l.quantity)));
+    return list.map((b) => (used.has(b.id) ? { ...b, stock: Math.max(0, b.stock - (used.get(b.id) || 0)) } : b));
+  };
+
   const fetchData = async () => {
     setLoaded(false);
-    const { data: invoicesData } = await supabase
-      .from("invoices")
-      .select("*, customers(name, phone, address, email)")
-      .order("id", { ascending: false });
+    const q = readQueue();
+    setQueueN(q.length);
+    let invoicesData: Invoice[] | null = null;
+    let customersData: Customer[] | null = null;
+    let booksData: Book[] | null = null;
+    try {
+      const r1 = await supabase.from("invoices").select("*, customers(name, phone, address, email)").order("id", { ascending: false });
+      const r2 = await supabase.from("customers").select("id, name, phone, whatsapp_number, address, email");
+      const r3 = await supabase.from("books").select("id, title, price, stock, barcode");
+      if (!r1.error && !r2.error && !r3.error && r1.data && r2.data && r3.data) {
+        invoicesData = r1.data as Invoice[];
+        customersData = r2.data as Customer[];
+        booksData = r3.data as Book[];
+      }
+    } catch {
+      // نیٹ نہیں
+    }
 
-    if (invoicesData) setInvoices(invoicesData as Invoice[]);
+    if (invoicesData && customersData && booksData) {
+      cacheSet("maktaba-oc-invoices", { invoices: invoicesData.slice(0, 150), customers: customersData, books: booksData });
+    } else {
+      const c = cacheGet<{ invoices: Invoice[]; customers: Customer[]; books: Book[] }>("maktaba-oc-invoices");
+      if (c) {
+        invoicesData = c.v.invoices;
+        customersData = c.v.customers;
+        booksData = c.v.books;
+      }
+    }
 
-    const { data: customersData } = await supabase
-      .from("customers")
-      .select("id, name, phone, whatsapp_number, address, email");
-    if (customersData) setCustomers(customersData as Customer[]);
-
-    const { data: booksData } = await supabase
-      .from("books")
-      .select("id, title, price, stock, barcode");
-    if (booksData) setBooks(booksData as Book[]);
-
+    setInvoices([...pendingToInvoices(q), ...(invoicesData || [])]);
+    if (customersData) setCustomers(customersData);
+    if (booksData) setBooks(applyQueueToBooks(booksData, q));
     setLoaded(true);
   };
 
+  // قطار کے بل سرور پر بھیجیں
+  const syncQueue = async () => {
+    if (syncingRef.current) return;
+    if (readQueue().length === 0) return;
+    syncingRef.current = true;
+    setSyncing(true);
+    let done = 0;
+    try {
+      for (const first of readQueue()) {
+        const save = (patch: Partial<QueuedInvoice>) =>
+          writeQueue(readQueue().map((x) => (x.tempId === first.tempId ? { ...x, ...patch } : x)));
+        let item = readQueue().find((x) => x.tempId === first.tempId) || first;
+
+        if (!item.remoteId) {
+          const { data: inv, error } = await supabase.from("invoices").insert(item.invoiceData).select().single();
+          if (error || !inv) throw new Error(error?.message || "fail");
+          save({ remoteId: inv.id as number, linesDone: 0 });
+          item = { ...item, remoteId: inv.id as number, linesDone: 0 };
+        }
+        const remoteId = item.remoteId as number;
+        for (let i = item.linesDone || 0; i < item.lines.length; i++) {
+          const l = item.lines[i];
+          const { error: itemErr } = await supabase.from("invoice_items").insert({
+            invoice_id: remoteId,
+            book_id: l.book_id,
+            ...(l.manual ? { item_title: l.title } : {}),
+            quantity: l.quantity,
+            unit_price: l.unit_price,
+            total_price: l.total_price,
+          });
+          if (itemErr) throw new Error(itemErr.message);
+          if (l.book_id !== null) {
+            const { data: row } = await supabase.from("books").select("stock").eq("id", l.book_id).single();
+            if (row) await supabase.from("books").update({ stock: Math.max(0, (Number(row.stock) || 0) - l.quantity) }).eq("id", l.book_id);
+          }
+          save({ linesDone: i + 1 });
+        }
+        if (item.isZakat && !item.zakatDone) {
+          await supabase.from("zakat_payments").insert({
+            amount: Number(item.invoiceData.total_amount) || 0,
+            note: item.zakatNote,
+            counts: true,
+            invoice_id: remoteId,
+          });
+        }
+        writeQueue(readQueue().filter((x) => x.tempId !== first.tempId));
+        done++;
+      }
+    } catch {
+      // باقی اگلی بار نیٹ آنے پر
+    }
+    syncingRef.current = false;
+    setSyncing(false);
+    if (done > 0) fetchData();
+    else setQueueN(readQueue().length);
+  };
+
   useEffect(() => {
-    fetchData();
+    setOnline(navigator.onLine);
+    const goOn = () => {
+      setOnline(true);
+      syncQueue();
+    };
+    const goOff = () => setOnline(false);
+    window.addEventListener("online", goOn);
+    window.addEventListener("offline", goOff);
+    return () => {
+      window.removeEventListener("online", goOn);
+      window.removeEventListener("offline", goOff);
+    };
+  }, []);
+
+  useEffect(() => {
+    fetchData().then(() => {
+      if (navigator.onLine) {
+        syncQueue();
+        warmPages(["/invoices", "/books", "/"]);
+      }
+    });
   }, []);
 
   const getCustomerInfo = (inv: Invoice) => {
@@ -576,6 +699,42 @@ export default function InvoicesPage() {
       due_date: dueDate || null,
     };
 
+    // آف لائن: بل مقامی قطار میں محفوظ، نیٹ آتے ہی خود سرور پر چلا جائے گا
+    const queueThis = () => {
+      const custName =
+        selectedCustomerId && selectedCustomerId !== "__new__"
+          ? customers.find((c) => c.id === parseInt(selectedCustomerId))?.name || ""
+          : walkInName.trim();
+      const entry: QueuedInvoice = {
+        tempId: -Date.now(),
+        invoiceData,
+        lines: selectedItems.map((it) => ({
+          book_id: it.book_id,
+          title: it.title,
+          manual: it.manual,
+          quantity: it.quantity,
+          unit_price: it.unit_price,
+          total_price: it.total_price,
+        })),
+        isZakat: isZakat && total > 0,
+        zakatNote: `بل ${invoiceData.invoice_number}${remarks.trim() ? " · " + remarks.trim() : ""}`,
+        createdAt: new Date().toISOString(),
+        customerName: custName,
+      };
+      writeQueue([entry, ...readQueue()]);
+      setSaving(false);
+      setShowModal(false);
+      resetForm();
+      fetchData();
+      alert(`📴 نیٹ نہیں ہے، بل #${invoiceData.invoice_number} آف لائن محفوظ ہو گیا۔ نیٹ آتے ہی خود سرور پر چلا جائے گا۔`);
+    };
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      queueThis();
+      return;
+    }
+
+    let inserted = false;
     try {
       const { data: newInvoice, error: invErr } = await supabase
         .from("invoices")
@@ -586,6 +745,7 @@ export default function InvoicesPage() {
       if (invErr || !newInvoice) {
         throw new Error(invErr?.message || "محفوظ کرنے میں ناکامی ہوئی");
       }
+      inserted = true;
 
       if (selectedItems.length > 0) {
         for (const item of selectedItems) {
@@ -626,12 +786,24 @@ export default function InvoicesPage() {
       resetForm();
       fetchData();
     } catch (err: any) {
+      // نیٹ ٹوٹ گیا اور بل سرور پر نہیں بنا → آف لائن قطار میں ڈال دیں
+      if (!inserted && isNetworkError(String(err?.message || err))) {
+        queueThis();
+        return;
+      }
       setSaveError(`محفوظ کرنے میں ناکامی: ${err.message}`);
       setSaving(false);
     }
   };
 
   const handleDelete = async (id: number) => {
+    if (id < 0) {
+      // سنک نہ ہوا آف لائن بل: صرف قطار سے ہٹائیں
+      writeQueue(readQueue().filter((x) => x.tempId !== id));
+      setConfirmDeleteId(null);
+      fetchData();
+      return;
+    }
     // اس بل سے بنی ہوئی زکوٰۃ کی ادائیگی (جو ابھی سال میں شمار نہ ہوئی) بھی ہٹائیں
     await supabase.from("zakat_payments").delete().eq("invoice_id", id).eq("settled", false);
     await supabase.from("invoices").delete().eq("id", id);
@@ -640,6 +812,10 @@ export default function InvoicesPage() {
   };
 
   const handleMarkPaid = async (invoice: Invoice) => {
+    if (invoice.id < 0) {
+      alert("یہ بل ابھی سنک نہیں ہوا۔ نیٹ آنے کے بعد ادائیگی لگائیں۔");
+      return;
+    }
     await supabase
       .from("invoices")
       .update({ payment_status: "paid", amount_paid: invoice.total_amount })
@@ -812,6 +988,17 @@ export default function InvoicesPage() {
   };
 
   const fetchLineItems = async (invoiceId: number): Promise<LineItem[]> => {
+    if (invoiceId < 0) {
+      const q = readQueue().find((x) => x.tempId === invoiceId);
+      return (q?.lines || []).map((l) => ({
+        book_id: l.book_id,
+        item_title: l.title,
+        quantity: l.quantity,
+        unit_price: l.unit_price,
+        total_price: l.total_price,
+        books: { title: l.title },
+      }));
+    }
     const { data } = await supabase
       .from("invoice_items")
       .select("*, books(title)")
@@ -1051,6 +1238,20 @@ export default function InvoicesPage() {
           </button>
         </div>
 
+        {(!online || queueN > 0) && (
+          <div className={`mb-4 rounded-xl border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${online ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-slate-800 border-slate-700 text-white"}`}>
+            <span>
+              {!online ? "📴 آف لائن ہیں — بل بن سکتے ہیں، نیٹ آتے ہی خود محفوظ ہو جائیں گے۔" : ""}
+              {queueN > 0 ? ` ⏳ ${queueN} بل سنک کے منتظر ہیں` : ""}
+            </span>
+            {online && queueN > 0 && (
+              <button onClick={syncQueue} disabled={syncing} className="rounded-lg bg-amber-600 text-white px-3 py-1.5 font-semibold disabled:opacity-60">
+                {syncing ? "سنک ہو رہا ہے..." : "ابھی سنک کریں"}
+              </button>
+            )}
+          </div>
+        )}
+
         {loaded && (
           <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs flex items-center gap-3">
@@ -1196,6 +1397,7 @@ export default function InvoicesPage() {
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <p className="text-xs font-bold text-slate-800" dir="ltr">
                         #{inv.invoice_number}
+                        {inv.pending && <span className="ms-1.5 text-[9px] bg-amber-100 text-amber-700 border border-amber-200 rounded px-1 py-0.5">⏳ سنک باقی</span>}
                       </p>
                       <span
                         className={`text-[10px] px-2 py-0.5 rounded-md font-semibold border ${status.color}`}
