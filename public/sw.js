@@ -33,7 +33,7 @@ self.addEventListener("fetch", (event) => {
   if (isStatic) {
     // فائلیں: پہلے محفوظ شدہ، ورنہ نیٹ سے لے کر محفوظ کریں
     event.respondWith(
-      caches.match(req).then(
+      caches.match(req, { ignoreVary: true }).then(
         (hit) =>
           hit ||
           fetch(req).then((res) => {
@@ -61,8 +61,8 @@ self.addEventListener("fetch", (event) => {
         })
         .catch(() =>
           caches
-            .match(req)
-            .then((hit) => hit || caches.match(req, { ignoreSearch: true }))
+            .match(req, { ignoreVary: true })
+            .then((hit) => hit || caches.match(req, { ignoreSearch: true, ignoreVary: true }))
             .then((hit) => hit || new Response(OFFLINE_HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } }))
         )
     );

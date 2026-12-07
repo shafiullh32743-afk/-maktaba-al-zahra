@@ -17,12 +17,40 @@ export function cacheGet<T>(key: string): { t: number; v: T } | null {
   }
 }
 
-// اہم صفحات پہلے سے محفوظ کروا لیں تاکہ نیٹ بند ہونے پر کھل سکیں
-export function warmPages(urls: string[]) {
-  if (typeof navigator === "undefined" || !navigator.onLine) return;
-  urls.forEach((u) => {
-    fetch(u, { headers: { Accept: "text/html" }, credentials: "include" }).catch(() => {});
-  });
+// اہم صفحات اور ان کی جاوا اسکرپٹ/سٹائل فائلیں پہلے سے محفوظ کروا لیں تاکہ نیٹ بند ہونے پر بھی کھل سکیں
+const CACHE_NAME = "maktaba-v3"; // sw.js والا نام ہی ہونا چاہیے
+
+export async function warmPages(urls: string[]) {
+  if (typeof navigator === "undefined" || !navigator.onLine || typeof caches === "undefined") return;
+  const host = location.hostname;
+  if (host === "localhost" || host === "127.0.0.1") return;
+  try {
+    const last = Number(localStorage.getItem("maktaba-warm-t") || 0);
+    if (Date.now() - last < 60 * 60 * 1000) return; // گھنٹے میں ایک بار
+    localStorage.setItem("maktaba-warm-t", String(Date.now()));
+  } catch {}
+
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const assets = new Set<string>();
+    for (const u of urls) {
+      try {
+        const res = await fetch(u, { headers: { Accept: "text/html" }, credentials: "include" });
+        if (!res.ok || res.redirected) continue;
+        const html = await res.clone().text();
+        await cache.put(u, res);
+        const found = html.match(/(?:\/_next\/)?static\/(?:chunks|css)\/[A-Za-z0-9_\-.~%\/]+?\.(?:js|css)/g) || [];
+        found.forEach((f) => assets.add(f.startsWith("/_next/") ? f : "/_next/" + f));
+      } catch {}
+    }
+    for (const a of assets) {
+      try {
+        if (await cache.match(a)) continue;
+        const r = await fetch(a);
+        if (r.ok) await cache.put(a, r);
+      } catch {}
+    }
+  } catch {}
 }
 
 export function isNetworkError(msg: string) {
