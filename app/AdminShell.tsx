@@ -20,24 +20,14 @@ import {
   X,
   Banknote,
   Moon,
+  Copy,
+  Camera,
+  TrendingUp,
+  Download,
 } from "lucide-react";
+import { buildMenu } from "@/lib/adminMenu";
 
-const ITEMS = [
-  { href: "/", label: "ڈیش بورڈ", icon: LayoutDashboard },
-  { href: "/books", label: "کتب", icon: BookOpen },
-  { href: "/authors", label: "مصنفین", icon: PenLine },
-  { href: "/categories", label: "زمرے", icon: FolderTree },
-  { href: "/orders", label: "آرڈرز", icon: ShoppingCart },
-  { href: "/customers", label: "کسٹمرز", icon: Users },
-  { href: "/invoices", label: "بل", icon: Receipt },
-  { href: "/debts", label: "قرض", icon: Banknote },
-  { href: "/zakat", label: "زکوٰۃ", icon: Moon },
-  { href: "/suppliers", label: "سپلائرز", icon: Truck },
-  { href: "/returns", label: "واپسی/خراب", icon: RotateCcw },
-  { href: "/reviews", label: "ریویوز", icon: Star },
-  { href: "/low-stock", label: "کم سٹاک", icon: PackageMinus },
-  { href: "/expenses", label: "اخراجات", icon: Wallet },
-];
+const ITEMS = buildMenu("");
 
 // ایڈمن صفحات کا مشترک سائیڈ بار (موبائل پر مینو بٹن کے ساتھ)
 export default function AdminShell({ active, children }: { active: string; children: ReactNode }) {
@@ -74,11 +64,11 @@ export default function AdminShell({ active, children }: { active: string; child
                 key={item.href}
                 href={item.href}
                 onClick={() => setOpen(false)}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12px] font-normal transition-colors ${
                   on ? "bg-emerald-50 text-emerald-700 shadow-xs" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
-                <Icon size={16} className={on ? "text-emerald-600" : "text-slate-400"} />
+                <Icon size={15} className={on ? "text-emerald-600" : "text-slate-400"} />
                 {item.label}
               </Link>
             );

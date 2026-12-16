@@ -22,6 +22,9 @@ import {
   Wallet,
   TrendingUp,
   Download,
+  Banknote,
+  Moon,
+  Copy,
 } from "lucide-react";
 
 // یہ نیچے والی پٹی صرف لاگ اِن شدہ ایڈمن کو، اور صرف موبائل پر نظر آتی ہے
@@ -35,6 +38,9 @@ const mainItems = [
 ];
 
 const moreItems = [
+  { href: "/debts", label: "قرض", icon: Banknote },
+  { href: "/zakat", label: "زکوٰۃ", icon: Moon },
+  { href: "/duplicates", label: "ڈپلیکیٹ کتب", icon: Copy },
   { href: "/scan", label: "بارکوڈ سکین", icon: Camera },
   { href: "/low-stock", label: "کم سٹاک", icon: PackageMinus },
   { href: "/authors", label: "مصنفین", icon: PenLine },

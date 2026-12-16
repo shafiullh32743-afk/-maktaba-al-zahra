@@ -54,6 +54,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { effectivePrice, isOnSale, salePercent } from "@/lib/sale";
 import { SITE_URL, FACEBOOK_URL } from "@/lib/social";
 import * as XLSX from "xlsx";
+import { buildMenu } from "@/lib/adminMenu";
 
 interface Book {
   id: number;
@@ -1934,22 +1935,7 @@ ${itemsList}
     fetchBooks();
   };
 
-  const menuItems = [
-    { href: "/", label: t.dashboard, icon: LayoutDashboard },
-    { href: "/books", label: t.books, icon: BookOpen, active: true },
-    { href: "/authors", label: t.authors, icon: PenLine },
-    { href: "/categories", label: t.categories, icon: FolderTree },
-    { href: "/orders", label: t.orders, icon: ShoppingCart },
-    { href: "/customers", label: t.customers, icon: Users },
-    { href: "/invoices", label: t.invoices, icon: Receipt },
-    { href: "/debts", label: "قرض", icon: Banknote },
-    { href: "/zakat", label: "زکوٰۃ", icon: Moon },
-    { href: "/suppliers", label: t.suppliers, icon: Truck },
-    { href: "/returns", label: t.returns, icon: RotateCcw },
-    { href: "/reviews", label: t.reviews, icon: Star },
-    { href: "/low-stock", label: t.lowStock, icon: PackageMinus },
-    { href: "/expenses", label: t.expenses, icon: Wallet },
-  ];
+  const menuItems = buildMenu("/books", lang);
 
   const hasActiveFilters =
     search ||
@@ -2087,7 +2073,7 @@ ${itemsList}
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-[13px] font-medium transition-all ${
+                  className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12px] font-normal transition-all ${
                     item.active
                       ? darkMode
                         ? "bg-emerald-900/40 text-emerald-300"
@@ -2097,7 +2083,7 @@ ${itemsList}
                       : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
                   }`}
                 >
-                  <Icon size={17} className={item.active ? "text-emerald-500" : "text-slate-300"} />
+                  <Icon size={15} className={item.active ? "text-emerald-500" : "text-slate-300"} />
                   {item.label}
                 </Link>
               );

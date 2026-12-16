@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import { cacheGet, cacheSet, warmPages, isNetworkError, readQueue, writeQueue, QueuedInvoice } from "@/lib/offline";
+import { buildMenu } from "@/lib/adminMenu";
 
 interface Customer {
   id: number;
@@ -590,6 +591,7 @@ export default function InvoicesPage() {
   };
 
   const itemsSubtotal = selectedItems.reduce((sum, item) => sum + item.total_price, 0);
+  const itemsQtyTotal = selectedItems.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
   const effectiveSubtotal = selectedItems.length > 0 ? itemsSubtotal : parseFloat(manualSubtotal) || 0;
   // رعایت: روپوں میں یا فیصد کے حساب سے (فیصد ہو تو رقم خود نکلے گی)
   const discountInput = parseFloat(discountAmount) || 0;
@@ -1130,22 +1132,7 @@ export default function InvoicesPage() {
     setPreviewLoading(false);
   };
 
-  const menuItems = [
-    { href: "/", label: "ڈیش بورڈ", icon: LayoutDashboard },
-    { href: "/books", label: "کتب", icon: BookOpen },
-    { href: "/authors", label: "مصنفین", icon: PenLine },
-    { href: "/categories", label: "زمرے", icon: FolderTree },
-    { href: "/orders", label: "آرڈرز", icon: ShoppingCart },
-    { href: "/customers", label: "کسٹمرز", icon: Users },
-    { href: "/invoices", label: "بل / انوائس", icon: Receipt, active: true },
-    { href: "/suppliers", label: "سپلائرز", icon: Truck },
-    { href: "/returns", label: "واپسی/خراب", icon: RotateCcw },
-    { href: "/reviews", label: "ریویوز", icon: Star },
-    { href: "/low-stock", label: "کم سٹاک", icon: PackageMinus },
-    { href: "/debts", label: "قرض", icon: Banknote },
-    { href: "/zakat", label: "زکوٰۃ", icon: Moon },
-    { href: "/expenses", label: "اخراجات", icon: Wallet },
-  ];
+  const menuItems = buildMenu("/invoices");
 
   return (
     <main dir="rtl" className="min-h-screen flex bg-slate-50/60 font-sans overflow-x-hidden">
@@ -1184,13 +1171,13 @@ export default function InvoicesPage() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12px] font-normal transition-colors ${
                   item.active
                     ? "bg-emerald-50 text-emerald-700 shadow-xs"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
-                <Icon size={16} className={item.active ? "text-emerald-600" : "text-slate-400"} />
+                <Icon size={15} className={item.active ? "text-emerald-600" : "text-slate-400"} />
                 {item.label}
               </Link>
             );
@@ -1890,6 +1877,12 @@ export default function InvoicesPage() {
               </div>
 
               {selectedItems.length > 0 && (
+                <p className="text-xs font-bold text-emerald-700">
+                  بل میں {selectedItems.length} عنوان — کل {itemsQtyTotal} کتابیں
+                </p>
+              )}
+
+              {selectedItems.length > 0 && (
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
                   <table className="w-full text-xs text-right">
                     <thead className="bg-slate-50 text-slate-600">
@@ -1925,6 +1918,13 @@ export default function InvoicesPage() {
                         </tr>
                       ))}
                     </tbody>
+                    <tfoot>
+                      <tr className="bg-emerald-50 text-emerald-800 font-bold">
+                        <td className="p-2">کل کتابیں: {selectedItems.length} عنوان</td>
+                        <td className="p-2 text-center">{itemsQtyTotal}</td>
+                        <td className="p-2" colSpan={3}>جلدیں</td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               )}

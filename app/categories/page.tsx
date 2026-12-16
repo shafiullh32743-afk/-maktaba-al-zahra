@@ -6,9 +6,12 @@ import {
   LayoutDashboard, BookOpen, PenLine, FolderTree, LogOut, Menu, X, 
   ShoppingCart, Users, Receipt, Truck, RotateCcw, 
   Star, PackageMinus, Wallet, Edit2, Folder, ArrowUpRight,
-  Sun, Moon, Globe
+  Sun, Moon, Globe,
+  Banknote as DebtIcon,
+  Moon as ZakatIcon,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
+import { buildMenu } from "@/lib/adminMenu";
 
 export default function CategoriesPage() {
   const [darkMode, setDarkMode] = useState(false);
@@ -117,20 +120,7 @@ export default function CategoriesPage() {
     },
   }[lang];
 
-  const menuItems = [
-    { href: "/", label: t.dashboard, icon: LayoutDashboard },
-    { href: "/books", label: t.books, icon: BookOpen },
-    { href: "/authors", label: t.authors, icon: PenLine },
-    { href: "/categories", label: t.categories, icon: FolderTree, active: true },
-    { href: "/orders", label: t.orders, icon: ShoppingCart },
-    { href: "/customers", label: t.customers, icon: Users },
-    { href: "/invoices", label: t.bills, icon: Receipt },
-    { href: "/suppliers", label: t.suppliers, icon: Truck },
-    { href: "/returns", label: t.returns, icon: RotateCcw },
-    { href: "/reviews", label: t.reviews, icon: Star },
-    { href: "/low-stock", label: t.lowStock, icon: PackageMinus },
-    { href: "/expenses", label: t.expenses, icon: Wallet },
-  ];
+  const menuItems = buildMenu("/categories", lang);
 
   return (
     <main
@@ -211,7 +201,7 @@ export default function CategoriesPage() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-[13px] font-medium transition-colors ${
+                  className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12px] font-normal transition-colors ${
                     item.active
                       ? darkMode
                         ? "bg-emerald-900/50 text-emerald-300"
@@ -221,7 +211,7 @@ export default function CategoriesPage() {
                       : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                   }`}
                 >
-                  <Icon size={16} className={item.active ? "text-emerald-600" : "text-slate-400"} />
+                  <Icon size={15} className={item.active ? "text-emerald-600" : "text-slate-400"} />
                   {item.label}
                 </Link>
               );

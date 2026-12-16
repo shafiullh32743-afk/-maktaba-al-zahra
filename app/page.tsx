@@ -30,11 +30,14 @@ import {
   ShoppingBag,
   Download,
   Plus,
+  Copy,
+  Camera,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import ZakatCard from "./ZakatCard";
 import { isOnSale, saleActive } from "@/lib/sale";
 import { getCartCount } from "@/lib/cart";
+import { buildMenu } from "@/lib/adminMenu";
 
 
 const PALETTE = ["#34d399", "#38bdf8", "#fbbf24", "#a78bfa", "#fb7185", "#cbd5e1"];
@@ -1037,24 +1040,10 @@ export default function DashboardPage() {
     },
   }[lang];
 
-  const menuItems = [
-    { href: "/", label: t.dashboard, icon: LayoutDashboard, active: true, badge: 0 },
-    { href: "/books", label: t.books, icon: BookOpen, badge: 0 },
-    { href: "/authors", label: t.authors, icon: PenLine, badge: 0 },
-    { href: "/categories", label: t.categories, icon: FolderTree, badge: 0 },
-    { href: "/orders", label: t.orders, icon: ShoppingCart, badge: newOrderCount },
-    { href: "/customers", label: t.customers, icon: Users, badge: 0 },
-    { href: "/invoices", label: t.bills, icon: Receipt, badge: 0 },
-    { href: "/debts", label: L("قرض", "Debts"), icon: Banknote, badge: 0 },
-    { href: "/zakat", label: L("زکوٰۃ", "Zakat"), icon: Moon, badge: 0 },
-    { href: "/suppliers", label: t.suppliers, icon: Truck, badge: 0 },
-    { href: "/returns", label: t.returns, icon: RotateCcw, badge: 0 },
-    { href: "/reviews", label: t.reviews, icon: Star, badge: 0 },
-    { href: "/low-stock", label: t.lowStock, icon: PackageMinus, badge: lowStockBooks.length },
-    { href: "/expenses", label: t.expenses, icon: Wallet, badge: 0 },
-    { href: "/reports", label: L("رپورٹس", "Reports"), icon: TrendingUp, badge: 0 },
-    { href: "/backup", label: L("بیک اپ", "Backup"), icon: Download, badge: 0 },
-  ];
+  const menuItems = buildMenu("/", lang).map((m) => ({
+    ...m,
+    badge: m.href === "/orders" ? newOrderCount : m.href === "/low-stock" ? lowStockBooks.length : 0,
+  }));
 
   const quickActions = [
     { href: "/invoices", label: L("نیا بل", "New Bill"), icon: Plus, tone: "bg-emerald-50 text-emerald-600" },
@@ -1079,10 +1068,14 @@ export default function DashboardPage() {
     { href: "/orders", icon: ShoppingCart, tone: "bg-sky-50 text-sky-600", label: t.orders, value: String(orderGroups.length), sub: `${newOrderCount} ${L("نئے", "new")}` },
     { href: "/customers", icon: Users, tone: "bg-teal-50 text-teal-600", label: t.customers, value: String(customersList.length), sub: "" },
     { href: "/invoices", icon: Receipt, tone: "bg-rose-50 text-rose-500", label: t.bills, value: String(invoices.length), sub: `${unpaidInvoiceCount} ${L("غیر ادا", "unpaid")}` },
+    { href: "/debts", icon: Banknote, tone: "bg-red-50 text-red-500", label: L("قرض", "Debts"), value: L("کھولیں", "Open"), sub: "" },
+    { href: "/zakat", icon: Moon, tone: "bg-emerald-50 text-emerald-700", label: L("زکوٰۃ", "Zakat"), value: L("حساب", "Account"), sub: "" },
     { href: "/suppliers", icon: Truck, tone: "bg-orange-50 text-orange-600", label: t.suppliers, value: String(supplierList.length), sub: payableTotal > 0 ? money(payableTotal) : "" },
     { href: "/returns", icon: RotateCcw, tone: "bg-slate-100 text-slate-600", label: t.returns, value: String(returnsList.length), sub: `${returnsThisMonth} ${L("اس مہینے", "this month")}` },
     { href: "/reviews", icon: Star, tone: "bg-yellow-50 text-yellow-600", label: t.reviews, value: String(reviewsList.length), sub: reviewsPending > 0 ? `${reviewsPending} ${L("منتظر", "pending")}` : "" },
     { href: "/expenses", icon: Wallet, tone: "bg-pink-50 text-pink-500", label: t.expenses, value: money(thisMonthExpenseTotal), sub: L("اس مہینے", "this month") },
+    { href: "/duplicates", icon: Copy, tone: "bg-fuchsia-50 text-fuchsia-600", label: L("ڈپلیکیٹ کتب", "Duplicates"), value: L("چیک", "Check"), sub: L("ایک جیسی کتب", "same books") },
+    { href: "/scan", icon: Camera, tone: "bg-indigo-50 text-indigo-600", label: L("بارکوڈ سکین", "Barcode scan"), value: L("سکین", "Scan"), sub: "" },
     { href: "/reports", icon: TrendingUp, tone: "bg-cyan-50 text-cyan-600", label: L("رپورٹس", "Reports"), value: "PDF", sub: L("نفع / مصنف / سپلائر", "profit reports") },
     { href: "/backup", icon: Download, tone: "bg-lime-50 text-lime-600", label: L("بیک اپ", "Backup"), value: backupDays === null ? "—" : backupDays === 0 ? L("آج", "Today") : `${backupDays}${L(" دن", "d")}`, sub: L("آخری بیک اپ", "last backup") },
   ];
@@ -1251,7 +1244,7 @@ export default function DashboardPage() {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`flex items-center justify-between px-3 py-2.5 rounded-2xl text-[13px] font-medium transition-all ${
+                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-[12px] font-normal transition-all ${
                       item.active
                         ? darkMode
                           ? "bg-emerald-900/40 text-emerald-300"
@@ -1262,7 +1255,7 @@ export default function DashboardPage() {
                     }`}
                   >
                     <span className="flex items-center gap-3">
-                      <Icon size={17} className={item.active ? "text-emerald-500" : "text-slate-300"} />
+                      <Icon size={15} className={item.active ? "text-emerald-500" : "text-slate-300"} />
                       {item.label}
                     </span>
                     {item.badge > 0 && (
