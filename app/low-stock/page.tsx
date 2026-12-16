@@ -95,7 +95,7 @@ export default function LowStockPage() {
     window.location.href = "/login";
   };
 
-  const menuItems = buildMenu("/low-stock");
+  const menuItems = buildMenu("/low-stock", "ur", { "/low-stock": books.length });
 
   return (
     <main className="min-h-screen flex bg-gradient-to-b from-emerald-50/70 via-slate-50 to-slate-50 font-sans" dir="rtl">

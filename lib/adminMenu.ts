@@ -42,11 +42,13 @@ export const ADMIN_MENU = [
   { href: "/scan", ur: "بارکوڈ سکین", en: "Barcode scan", icon: Camera },
 ];
 
-export function buildMenu(active: string, lang: "ur" | "en" = "ur") {
+// badges: کسی مینو کے ساتھ گنتی دکھانی ہو تو، مثلاً { "/low-stock": 5 }
+export function buildMenu(active: string, lang: "ur" | "en" = "ur", badges: Record<string, number> = {}) {
   return ADMIN_MENU.map((m) => ({
     href: m.href,
     label: lang === "ur" ? m.ur : m.en,
     icon: m.icon,
     active: m.href === active,
+    badge: badges[m.href] ?? 0,
   }));
 }

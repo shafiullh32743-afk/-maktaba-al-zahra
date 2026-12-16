@@ -61,7 +61,7 @@ export default function ReviewsPage() {
   const approvedReviews = reviews.filter((r) => r.approved);
   const visibleReviews = filter === "pending" ? pendingReviews : approvedReviews;
 
-  const menuItems = buildMenu("/reviews");
+  const menuItems = buildMenu("/reviews", "ur", { "/reviews": pendingReviews.length });
 
   return (
     <main className="min-h-screen flex bg-gradient-to-b from-emerald-50/70 via-slate-50 to-slate-50 font-sans" dir="rtl">
