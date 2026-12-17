@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   LayoutDashboard,
@@ -80,8 +80,75 @@ export default function CustomersPage() {
     setLoaded(true);
   };
 
+
+  // آرڈرز سے نئے گاہک کسٹمرز کی فہرست میں شامل کریں (فون نمبر کی بنیاد پر، دہرائے بغیر)
+  const syncedRef = useRef(false);
+  const [syncMsg, setSyncMsg] = useState("");
+  const [syncing, setSyncing] = useState(false);
+
+  const phoneKey = (p?: string | null) => {
+    const d = (p || "").replace(/\D/g, "");
+    return d.length >= 10 ? d.slice(-10) : d;
+  };
+
+  const syncFromOrders = async (silent = false) => {
+    if (syncing) return;
+    setSyncing(true);
+    if (!silent) setSyncMsg("");
+    const [ord, cus] = await Promise.all([
+      supabase
+        .from("orders")
+        .select("customer_name, customer_phone, customer_address, created_at")
+        .order("created_at", { ascending: false })
+        .limit(5000),
+      supabase.from("customers").select("phone, whatsapp_number"),
+    ]);
+    if (ord.error || cus.error) {
+      if (!silent) setSyncMsg("آرڈرز نہیں پڑھے جا سکے، دوبارہ کوشش کریں");
+      setSyncing(false);
+      return;
+    }
+    const have = new Set<string>();
+    (cus.data || []).forEach((c: { phone?: string | null; whatsapp_number?: string | null }) => {
+      const a = phoneKey(c.phone);
+      const b = phoneKey(c.whatsapp_number);
+      if (a) have.add(a);
+      if (b) have.add(b);
+    });
+    const fresh = new Map<string, { name: string; phone: string; address: string | null }>();
+    (ord.data || []).forEach((o: { customer_name?: string | null; customer_phone?: string | null; customer_address?: string | null }) => {
+      const key = phoneKey(o.customer_phone);
+      const name = (o.customer_name || "").trim();
+      if (!key || !name || have.has(key) || fresh.has(key)) return;
+      // نئے سے پرانے ترتیب میں پہلا یعنی سب سے تازہ نام/پتہ رکھا جاتا ہے
+      fresh.set(key, { name, phone: (o.customer_phone || "").trim(), address: (o.customer_address || "").trim() || null });
+    });
+    const rows = Array.from(fresh.values());
+    let added = 0;
+    for (let i = 0; i < rows.length; i += 100) {
+      const chunk = rows.slice(i, i + 100);
+      const { error } = await supabase.from("customers").insert(chunk);
+      if (error) {
+        if (!silent) setSyncMsg("شامل کرنے میں مسئلہ: " + error.message);
+        break;
+      }
+      added += chunk.length;
+    }
+    if (added > 0) {
+      await fetchCustomers();
+      setSyncMsg(`آرڈرز سے ${added} نئے کسٹمر شامل ہوئے`);
+    } else if (!silent) {
+      setSyncMsg("کوئی نیا کسٹمر نہیں ملا، سب پہلے سے شامل ہیں");
+    }
+    setSyncing(false);
+  };
+
   useEffect(() => {
     fetchCustomers();
+    if (!syncedRef.current) {
+      syncedRef.current = true;
+      syncFromOrders(true);
+    }
     supabase
       .from("invoices")
       .select("customer_id, total_amount, amount_paid, payment_status")
@@ -317,6 +384,15 @@ export default function CustomersPage() {
               />
             </div>
 
+            <button
+              onClick={() => syncFromOrders(false)}
+              disabled={syncing}
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-emerald-200 bg-white text-emerald-700 text-xs font-semibold hover:bg-emerald-50 transition disabled:opacity-50"
+            >
+              <RotateCcw size={14} className={syncing ? "animate-spin" : ""} />
+              <span>{syncing ? "شامل ہو رہے ہیں..." : "آرڈرز سے کسٹمر لیں"}</span>
+            </button>
+
             {/* Add Customer Button */}
             <button
               onClick={openAddModal}
@@ -327,6 +403,10 @@ export default function CustomersPage() {
             </button>
           </div>
         </div>
+
+        {syncMsg && (
+          <div className="mb-3 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">{syncMsg}</div>
+        )}
 
         {/* خلاصہ */}
         <div className="mb-4 grid grid-cols-2 lg:grid-cols-4 gap-3">

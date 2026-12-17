@@ -201,6 +201,66 @@ export default function InvoicesPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
+  // محفوظ شدہ (ابھی تصدیق نہ ہوئے) بل
+  type DraftRow = { id: number; payload: QueuedInvoice; customer_name: string | null; total: number; created_at: string };
+  const [drafts, setDrafts] = useState<DraftRow[]>([]);
+  const [confirmDraft, setConfirmDraft] = useState<DraftRow | null>(null);
+  const [confirmPaid, setConfirmPaid] = useState("");
+  const [draftBusy, setDraftBusy] = useState(false);
+
+  const loadDrafts = async () => {
+    const { data, error } = await supabase.from("invoice_drafts").select("*").order("id", { ascending: false });
+    if (!error && data) setDrafts(data as DraftRow[]);
+  };
+
+  useEffect(() => {
+    loadDrafts();
+  }, []);
+
+  const openConfirmDraft = (d: DraftRow) => {
+    setConfirmDraft(d);
+    setConfirmPaid(String(Number(d.payload.invoiceData.total_amount) || d.total || 0));
+  };
+
+  // ادائیگی کے بعد تصدیق: بل بنے گا، سٹاک گھٹے گا، (زکوٰۃ کی نیت ہو تو) زکوٰۃ میں بھی درج ہو گا
+  const doConfirmDraft = async () => {
+    if (!confirmDraft) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      alert("تصدیق کے لیے نیٹ ضروری ہے");
+      return;
+    }
+    setDraftBusy(true);
+    const p = confirmDraft.payload;
+    const total = Number(p.invoiceData.total_amount) || 0;
+    const paid = parseFloat(confirmPaid) || 0;
+    let status: "unpaid" | "partial" | "paid" = "unpaid";
+    if (paid >= total && total > 0) status = "paid";
+    else if (paid > 0) status = "partial";
+    const entry: QueuedInvoice = {
+      ...p,
+      tempId: -Date.now(),
+      invoiceData: { ...p.invoiceData, amount_paid: paid, payment_status: status },
+      createdAt: new Date().toISOString(),
+      remoteId: undefined,
+      linesDone: undefined,
+      zakatDone: undefined,
+    };
+    writeQueue([entry, ...readQueue()]);
+    const { error } = await supabase.from("invoice_drafts").delete().eq("id", confirmDraft.id);
+    if (error) alert("بل بن گیا مگر محفوظ شدہ فہرست سے ہٹانے میں مسئلہ: " + error.message);
+    setConfirmDraft(null);
+    setDraftBusy(false);
+    await loadDrafts();
+    await fetchData();
+    syncQueue();
+  };
+
+  const cancelDraft = async (d: DraftRow) => {
+    if (!window.confirm(`بل #${String(d.payload.invoiceData.invoice_number || "")} منسوخ کریں؟ یہ ہمیشہ کے لیے ہٹ جائے گا۔`)) return;
+    await supabase.from("invoice_drafts").delete().eq("id", d.id);
+    loadDrafts();
+  };
+
   // قطار میں موجود بلوں کو فہرست کے لیے عارضی بل بنائیں
   const pendingToInvoices = (q: QueuedInvoice[]): Invoice[] =>
     q.map((x) => ({
@@ -670,7 +730,7 @@ export default function InvoicesPage() {
     setShowModal(true);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (asDraft = false) => {
     if (effectiveSubtotal <= 0) {
       setSaveError("براہ کرم کتابیں شامل کریں یا فرعی مجموعہ درج کریں!");
       return;
@@ -702,12 +762,12 @@ export default function InvoicesPage() {
     };
 
     // آف لائن: بل مقامی قطار میں محفوظ، نیٹ آتے ہی خود سرور پر چلا جائے گا
-    const queueThis = () => {
+    const makeEntry = (): QueuedInvoice => {
       const custName =
         selectedCustomerId && selectedCustomerId !== "__new__"
           ? customers.find((c) => c.id === parseInt(selectedCustomerId))?.name || ""
           : walkInName.trim();
-      const entry: QueuedInvoice = {
+      return {
         tempId: -Date.now(),
         invoiceData,
         lines: selectedItems.map((it) => ({
@@ -723,6 +783,10 @@ export default function InvoicesPage() {
         createdAt: new Date().toISOString(),
         customerName: custName,
       };
+    };
+
+    const queueThis = () => {
+      const entry = makeEntry();
       writeQueue([entry, ...readQueue()]);
       setSaving(false);
       setShowModal(false);
@@ -730,6 +794,25 @@ export default function InvoicesPage() {
       fetchData();
       alert(`📴 نیٹ نہیں ہے، بل #${invoiceData.invoice_number} آف لائن محفوظ ہو گیا۔ نیٹ آتے ہی خود سرور پر چلا جائے گا۔`);
     };
+
+    // محفوظ کریں: بل ابھی بنتا نہیں، سٹاک نہیں گھٹتا — بعد میں تصدیق یا منسوخ
+    if (asDraft) {
+      const entry = makeEntry();
+      const { error: dErr } = await supabase
+        .from("invoice_drafts")
+        .insert({ payload: entry, customer_name: entry.customerName || null, total });
+      if (dErr) {
+        setSaveError("محفوظ نہیں ہو سکا: " + dErr.message + " (invoice-drafts-setup.sql چلائی ہے؟ نیٹ بھی ضروری ہے)");
+        setSaving(false);
+        return;
+      }
+      setSaving(false);
+      setShowModal(false);
+      resetForm();
+      loadDrafts();
+      alert(`بل #${invoiceData.invoice_number} محفوظ ہو گیا۔ ادائیگی کے بعد اوپر "محفوظ شدہ بل" سے تصدیق کریں، یا منسوخ کریں۔`);
+      return;
+    }
 
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       queueThis();
@@ -909,7 +992,8 @@ export default function InvoicesPage() {
       .map(
         (it, index) => `
         <tr>
-          <td style="font-weight: bold; padding-top: 4px;">${index + 1}. ${it.item_title || it.books?.title || "کتاب"}</td>
+          <td style="text-align: center; padding-top: 4px;">${index + 1}</td>
+          <td style="font-weight: bold; padding-top: 4px;">${it.item_title || it.books?.title || "کتاب"}</td>
           <td style="text-align: center;">${it.quantity}</td>
           <td style="text-align: left;">${Number(it.unit_price).toFixed(2)}</td>
           <td style="text-align: left; font-weight: bold;">${Number(it.total_price).toFixed(2)}</td>
@@ -944,7 +1028,8 @@ export default function InvoicesPage() {
             ? `<table class="items">
                 <thead>
                   <tr>
-                    <th style="width: 45%;">Item Name</th>
+                    <th style="width: 8%; text-align: center;">#</th>
+                    <th style="width: 37%;">Item Name</th>
                     <th style="width: 15%; text-align: center;">Qty</th>
                     <th style="width: 20%; text-align: left;">Price</th>
                     <th style="width: 20%; text-align: left;">Total</th>
@@ -1236,6 +1321,67 @@ export default function InvoicesPage() {
                 {syncing ? "سنک ہو رہا ہے..." : "ابھی سنک کریں"}
               </button>
             )}
+          </div>
+        )}
+
+        {drafts.length > 0 && (
+          <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+            <p className="text-xs font-bold text-amber-800 mb-2">📝 محفوظ شدہ بل ({drafts.length}) — ادائیگی کے بعد تصدیق کریں یا منسوخ</p>
+            <div className="space-y-2">
+              {drafts.map((d) => (
+                <div key={d.id} className="rounded-lg border border-amber-100 bg-white p-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs">
+                    <p className="font-bold text-slate-800">
+                      #{String(d.payload.invoiceData.invoice_number || "")} · {d.customer_name || "گاہک کا نام نہیں"}
+                    </p>
+                    <p className="text-slate-500 mt-0.5">
+                      {d.payload.lines.length} عنوان · {d.payload.lines.reduce((s2, l) => s2 + (Number(l.quantity) || 0), 0)} کتابیں · کل {Number(d.total).toLocaleString()} روپے
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => openConfirmDraft(d)}
+                      className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 text-[11px] font-bold hover:bg-emerald-700"
+                    >
+                      ✅ تصدیق
+                    </button>
+                    <button
+                      onClick={() => cancelDraft(d)}
+                      className="rounded-lg border border-rose-200 text-rose-600 px-3 py-1.5 text-[11px] font-bold hover:bg-rose-50"
+                    >
+                      ❌ منسوخ
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {confirmDraft && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={() => !draftBusy && setConfirmDraft(null)}>
+            <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <h3 className="text-sm font-bold text-slate-800">بل کی تصدیق</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                #{String(confirmDraft.payload.invoiceData.invoice_number || "")} · کل {Number(confirmDraft.total).toLocaleString()} روپے
+              </p>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">ادا شدہ رقم</label>
+              <input
+                type="number"
+                value={confirmPaid}
+                onChange={(e) => setConfirmPaid(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-200"
+              />
+              <p className="mt-2 text-[11px] text-slate-400">تصدیق پر بل بن جائے گا اور کتابوں کا سٹاک گھٹ جائے گا۔</p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button onClick={() => setConfirmDraft(null)} disabled={draftBusy} className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs text-slate-600">
+                  واپس
+                </button>
+                <button onClick={doConfirmDraft} disabled={draftBusy} className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+                  {draftBusy ? "ہو رہا ہے..." : "✅ تصدیق کریں"}
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1887,6 +2033,7 @@ export default function InvoicesPage() {
                   <table className="w-full text-xs text-right">
                     <thead className="bg-slate-50 text-slate-600">
                       <tr>
+                        <th className="p-2 w-8 text-center">#</th>
                         <th className="p-2">کتاب</th>
                         <th className="p-2 text-center">تعداد</th>
                         <th className="p-2">قیمت</th>
@@ -1897,6 +2044,7 @@ export default function InvoicesPage() {
                     <tbody className="divide-y divide-slate-100">
                       {selectedItems.map((item, idx) => (
                         <tr key={idx}>
+                          <td className="p-2 text-center text-slate-400 font-semibold">{idx + 1}</td>
                           <td className="p-2 font-medium">
                             {item.title}
                             {item.manual && (
@@ -1920,7 +2068,7 @@ export default function InvoicesPage() {
                     </tbody>
                     <tfoot>
                       <tr className="bg-emerald-50 text-emerald-800 font-bold">
-                        <td className="p-2">کل کتابیں: {selectedItems.length} عنوان</td>
+                        <td className="p-2" colSpan={2}>کل کتابیں: {selectedItems.length} عنوان</td>
                         <td className="p-2 text-center">{itemsQtyTotal}</td>
                         <td className="p-2" colSpan={3}>جلدیں</td>
                       </tr>
@@ -2023,7 +2171,15 @@ export default function InvoicesPage() {
               </button>
               <button
                 type="button"
-                onClick={handleSave}
+                onClick={() => handleSave(true)}
+                disabled={saving}
+                className="px-3.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition disabled:opacity-50"
+              >
+                📝 محفوظ کریں
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSave(false)}
                 disabled={saving}
                 className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition disabled:opacity-50"
               >
