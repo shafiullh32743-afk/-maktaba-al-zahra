@@ -261,6 +261,17 @@ export default function InvoicesPage() {
     loadDrafts();
   };
 
+  // محفوظ شدہ بل کو عام بل کی شکل دیں تاکہ پرنٹ / شیئر ہو سکے
+  const draftInvoice = (d: DraftRow): Invoice => ({ ...pendingToInvoices([d.payload])[0], pending: false });
+  const draftItems = (d: DraftRow): LineItem[] =>
+    d.payload.lines.map((l) => ({
+      book_id: l.book_id,
+      item_title: l.title,
+      quantity: l.quantity,
+      unit_price: l.unit_price,
+      total_price: l.total_price,
+    }));
+
   // قطار میں موجود بلوں کو فہرست کے لیے عارضی بل بنائیں
   const pendingToInvoices = (q: QueuedInvoice[]): Invoice[] =>
     q.map((x) => ({
@@ -1093,8 +1104,8 @@ export default function InvoicesPage() {
     return (data as LineItem[]) || [];
   };
 
-  const handlePrintInvoice = async (invoice: Invoice) => {
-    const items = await fetchLineItems(invoice.id);
+  const handlePrintInvoice = async (invoice: Invoice, itemsOverride?: LineItem[]) => {
+    const items = itemsOverride ?? (await fetchLineItems(invoice.id));
     const html = `
       <html dir="ltr" lang="en">
         <head>
@@ -1119,11 +1130,11 @@ export default function InvoicesPage() {
   };
 
   // بل کی PDF بنا کر شیئر کریں (فون پر شیئر مینو، کمپیوٹر پر ڈاؤنلوڈ)
-  const shareInvoicePdf = async (invoice: Invoice) => {
+  const shareInvoicePdf = async (invoice: Invoice, itemsOverride?: LineItem[]) => {
     setSharingId(invoice.id);
     let frame: HTMLIFrameElement | null = null;
     try {
-      const items = await fetchLineItems(invoice.id);
+      const items = itemsOverride ?? (await fetchLineItems(invoice.id));
       const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
 
       frame = document.createElement("iframe");
@@ -1338,7 +1349,20 @@ export default function InvoicesPage() {
                       {d.payload.lines.length} عنوان · {d.payload.lines.reduce((s2, l) => s2 + (Number(l.quantity) || 0), 0)} کتابیں · کل {Number(d.total).toLocaleString()} روپے
                     </p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => shareInvoicePdf(draftInvoice(d), draftItems(d))}
+                      disabled={sharingId === d.payload.tempId}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 text-emerald-700 px-3 py-1.5 text-[11px] font-bold hover:bg-emerald-50 disabled:opacity-40"
+                    >
+                      <Share2 size={13} /> {sharingId === d.payload.tempId ? "بن رہی ہے..." : "شیئر"}
+                    </button>
+                    <button
+                      onClick={() => handlePrintInvoice(draftInvoice(d), draftItems(d))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 text-slate-600 px-3 py-1.5 text-[11px] font-bold hover:bg-slate-50"
+                    >
+                      <Printer size={13} /> پرنٹ
+                    </button>
                     <button
                       onClick={() => openConfirmDraft(d)}
                       className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 text-[11px] font-bold hover:bg-emerald-700"
