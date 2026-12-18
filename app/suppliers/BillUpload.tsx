@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { X, Trash2 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
+import { searchFilter } from "@/lib/search";
 
 interface BookLite {
   id: number;
@@ -71,18 +72,98 @@ function similarity(a: string, b: string) {
   return (2 * inter) / (a.length - 1 + (b.length - 1));
 }
 
-function findMatch(title: string, books: BookLite[]) {
-  const n = normalize(title);
+// نام میں سے فالتو الفاظ: جلدیں، القاب، "مکمل/سیٹ" وغیرہ
+const NOISE = new Set(
+  [
+    "جلد", "جلدیں", "جلدوں", "جلدی", "حصہ", "حصے", "حصوں", "بھاگ", "والیوم", "ج", "مع", "کامل", "مکمل", "سیٹ", "مجلد", "غیرمجلد", "نیا", "جدید", "ایڈیشن", "نمبر", "عدد", "کتاب",
+    "مفتی", "مولانا", "مولوی", "حضرت", "علامہ", "شیخ", "الشیخ", "ڈاکٹر", "پروفیسر", "قاری", "حافظ", "سید", "سیّد", "امام", "الامام", "صاحب", "مدظلہ", "دامت", "برکاتہم", "رحمہ", "اللہ", "رحمۃ", "علیہ", "رحمتہ", "حفظہ", "مدظلہم", "العالی", "رحمہاللہ",
+  ].map((w) => normalize(w))
+);
+
+// جلدوں/القاب/ہندسے ہٹا کر کتاب کی اصل پہچان
+function coreName(s: string) {
+  const spaced = (s || "")
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\(\)\[\]\-_/\\:;.,،؛؟!"'‘’“”]/g, " ");
+  const words = spaced.split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (const w of words) {
+    const n = normalize(w);
+    if (!n) continue;
+    if (/[0-9]/.test(n)) continue; // 6 جلدیں، 2 جلد
+    if (NOISE.has(n)) continue;
+    out.push(n);
+  }
+  return out.join("");
+}
+
+function scorePair(a: BookLite | { title: string; author?: string }, title: string, author: string) {
+  const ca = coreName(title);
+  const cb = coreName(a.title);
+  if (!ca || !cb) return 0;
+  if (ca === cb) return 1;
+  let sc = similarity(ca, cb);
+  const short = ca.length < cb.length ? ca : cb;
+  const long = ca.length < cb.length ? cb : ca;
+  if (short.length >= 6 && long.includes(short)) sc = Math.max(sc, 0.93); // ایک نام دوسرے کا حصہ
+  const au = coreName(author);
+  const bu = coreName(a.author || "");
+  if (au && bu && similarity(au, bu) >= 0.7) sc += 0.08; // مصنف بھی ملتا ہو
+  return Math.min(1, sc);
+}
+
+function findMatch(title: string, books: BookLite[], author = "") {
   let best: BookLite | null = null;
   let score = 0;
   for (const b of books) {
-    const s = similarity(n, normalize(b.title));
+    const s = scorePair(b, title, author);
     if (s > score) {
       score = s;
       best = b;
     }
   }
-  return best && score >= 0.85 ? best : null;
+  return best && score >= 0.84 ? best : null;
+}
+
+// ملتی جلتی ممکنہ کتابیں (تجویز کے لیے)
+function findSuggestions(title: string, books: BookLite[], author = "") {
+  return books
+    .map((b) => ({ b, s: scorePair(b, title, author) }))
+    .filter((x) => x.s >= 0.55)
+    .sort((x, y) => y.s - x.s)
+    .slice(0, 3)
+    .map((x) => x.b);
+}
+
+// ایک ہی کتاب کی جلدیں بل میں الگ الگ لکھی ہوں تو ایک کتاب بنائیں (قیمتیں جمع)
+function mergeVolumes(rows: Row[]): Row[] {
+  const groups = new Map<string, number[]>();
+  rows.forEach((r, i) => {
+    const k = coreName(r.title);
+    if (!k) return;
+    groups.set(k, [...(groups.get(k) || []), i]);
+  });
+  const drop = new Set<number>();
+  const out = rows.slice();
+  groups.forEach((idx) => {
+    if (idx.length < 2) return;
+    const qtys = idx.map((i) => parseInt(rows[i].qty) || 0);
+    if (!qtys.every((q) => q === qtys[0])) return; // تعداد الگ ہو تو خود نہ ملائیں
+    const first = rows[idx[0]];
+    const sum = (f: "list" | "cost") => String(Math.round(idx.reduce((t, i) => t + (parseFloat(rows[i][f]) || 0), 0) * 100) / 100);
+    const listSum = sum("list");
+    const costSum = sum("cost");
+    out[idx[0]] = {
+      ...first,
+      title: coreName(first.title) === normalize(first.title) ? first.title : first.title.replace(/\s*[0-9۰-۹٠-٩]+\s*(جلد|جلدیں|جلدوں)\s*/g, " ").replace(/\s*(جلد|حصہ)\s*(نمبر)?\s*[0-9۰-۹٠-٩]+\s*/g, " ").trim() || first.title,
+      list: listSum === "0" ? "" : listSum,
+      cost: costSum === "0" ? first.cost : costSum,
+      disc: idx.every((i) => rows[i].disc === first.disc) ? first.disc : "",
+    };
+    idx.slice(1).forEach((i) => drop.add(i));
+  });
+  return out.filter((_, i) => !drop.has(i));
 }
 
 // تصویر چھوٹی کریں تاکہ اپلوڈ تیز ہو
@@ -177,9 +258,9 @@ export default function BillUpload({
       const items = json.items || [];
       if (items.length === 0) throw new Error("بل میں کوئی کتاب نہیں ملی");
 
-      setRows(
+      const parsed: Row[] =
         items.map((it) => {
-          const m = findMatch(it.title, allBooks);
+          const m = findMatch(it.title, allBooks, it.author || "");
           const lineDisc = it.discount_percent || json.bill_discount_percent || 0;
           const listStr = it.unit_price ? String(it.unit_price) : "";
           return {
@@ -193,8 +274,8 @@ export default function BillUpload({
             bookId: m ? m.id : null,
             matchTitle: m ? m.title : "",
           };
-        })
-      );
+        });
+      setRows(mergeVolumes(parsed));
       setBillNo(json.invoice_no || "");
       setBillTotal(Number(json.bill_total) || 0);
       setAllDisc(json.bill_discount_percent ? String(json.bill_discount_percent) : "");
@@ -204,6 +285,9 @@ export default function BillUpload({
       setStage("pick");
     }
   };
+
+  const [findRow, setFindRow] = useState<number | null>(null);
+  const [findQ, setFindQ] = useState("");
 
   const upd = (i: number, patch: Partial<Row>) => setRows((prev) => prev.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
@@ -239,6 +323,7 @@ export default function BillUpload({
     setError("");
     let added = 0;
     let created = 0;
+    const createdByCore = new Map<string, number>();
     try {
       const orderItems: { book_id: number; title: string; author: string | null; quantity: number; received_qty: number; unit_price: number | null }[] = [];
 
@@ -258,6 +343,14 @@ export default function BillUpload({
             if (uErr) throw new Error(uErr.message);
           }
           added++;
+        } else if (createdByCore.has(coreName(r.title))) {
+          // اسی بل میں اسی نام کی کتاب ابھی بنی ہے: نئی نہ بنائیں، اسی میں تعداد بڑھائیں
+          bookId = createdByCore.get(coreName(r.title)) as number;
+          if (!costOnly) {
+            const { data: row2 } = await supabase.from("books").select("stock").eq("id", bookId).single();
+            await supabase.from("books").update({ stock: (Number(row2?.stock) || 0) + qty }).eq("id", bookId);
+          }
+          added++;
         } else {
           const { data: createdBook, error: cErr } = await supabase
             .from("books")
@@ -275,6 +368,7 @@ export default function BillUpload({
             .single();
           if (cErr || !createdBook) throw new Error(cErr?.message || "کتاب نہیں بن سکی: " + r.title);
           bookId = createdBook.id as number;
+          if (coreName(r.title)) createdByCore.set(coreName(r.title), bookId);
           created++;
         }
 
@@ -411,7 +505,7 @@ export default function BillUpload({
                 <div key={i} className="rounded-xl border border-slate-200 p-2.5 bg-slate-50/50">
                   <div className="flex items-center gap-2">
                     <input className={inputCls} value={r.title} onChange={(e) => upd(i, { title: e.target.value })} placeholder="کتاب کا نام" />
-                    <button onClick={() => setRows((prev) => prev.filter((_, j) => j !== i))} className="text-rose-500 shrink-0">
+                    <button onClick={() => { setFindRow(null); setRows((prev) => prev.filter((_, j) => j !== i)); }} className="text-rose-500 shrink-0">
                       <Trash2 size={14} />
                     </button>
                   </div>
@@ -427,13 +521,80 @@ export default function BillUpload({
                       </button>
                     ) : (
                       (() => {
-                        const m = findMatch(r.title, allBooks);
+                        const m = findMatch(r.title, allBooks, r.author);
                         return m ? (
                           <button onClick={() => upd(i, { bookId: m.id, matchTitle: m.title })} className="shrink-0 text-slate-500 underline">
                             موجود کتاب سے ملائیں
                           </button>
                         ) : null;
                       })()
+                    )}
+                  </div>
+                  {r.bookId === null && findSuggestions(r.title, allBooks, r.author).length > 0 && (
+                    <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px]">
+                      <p className="mb-1 font-semibold text-amber-800">⚠️ کیا یہ پہلے سے موجود ہے؟ اس پر دبائیں:</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {findSuggestions(r.title, allBooks, r.author).map((b) => (
+                          <button
+                            key={b.id}
+                            onClick={() => upd(i, { bookId: b.id, matchTitle: b.title })}
+                            className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-amber-900 hover:bg-amber-100"
+                          >
+                            {b.title}
+                            {b.author ? ` — ${b.author}` : ""}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="mt-1.5">
+                    <button
+                      onClick={() => {
+                        setFindRow(findRow === i ? null : i);
+                        setFindQ("");
+                      }}
+                      className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
+                    >
+                      🔍 {r.bookId !== null ? "کوئی اور موجود کتاب چنیں" : "موجود کتاب خود تلاش کر کے چنیں"}
+                    </button>
+                    {findRow === i && (
+                      <div className="mt-1.5 rounded-lg border border-sky-200 bg-white p-2">
+                        <input
+                          autoFocus
+                          className={inputCls}
+                          value={findQ}
+                          onChange={(e) => setFindQ(e.target.value)}
+                          placeholder="کتاب یا مصنف کا نام لکھیں (اردو یا رومن)"
+                        />
+                        <div className="mt-1.5 max-h-44 space-y-1 overflow-y-auto">
+                          {findQ.trim() === "" ? (
+                            <p className="p-1 text-[11px] text-slate-400">نام کا کچھ حصہ لکھیں، فہرست یہاں آ جائے گی</p>
+                          ) : (
+                            (() => {
+                              const res = searchFilter(allBooks, findQ, (b) => [b.title, b.author || ""]).slice(0, 8);
+                              return res.length === 0 ? (
+                                <p className="p-1 text-[11px] text-slate-400">کوئی کتاب نہیں ملی</p>
+                              ) : (
+                                res.map((b) => (
+                                  <button
+                                    key={b.id}
+                                    onClick={() => {
+                                      upd(i, { bookId: b.id, matchTitle: b.title });
+                                      setFindRow(null);
+                                      setFindQ("");
+                                    }}
+                                    className="block w-full rounded-lg border border-slate-100 px-2.5 py-1.5 text-right text-[11px] hover:bg-emerald-50"
+                                  >
+                                    <span className="font-semibold text-slate-800">{b.title}</span>
+                                    {b.author ? <span className="text-slate-400"> — {b.author}</span> : null}
+                                    {typeof b.stock === "number" ? <span className="text-slate-400"> · سٹاک {b.stock}</span> : null}
+                                  </button>
+                                ))
+                              );
+                            })()
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
                   <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
