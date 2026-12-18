@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     if (geminiKey) {
       // گوگل جیمنی (مفت سطح، کارڈ کے بغیر)
       const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      const callGemini = () => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": geminiKey },
         body: JSON.stringify({
@@ -44,9 +44,15 @@ export async function POST(request: Request) {
           generationConfig: { temperature: 0, responseMimeType: "application/json" },
         }),
       });
+      // مصروف ہو تو ایک بار دوبارہ کوشش
+      let res = await callGemini();
+      if (res.status === 503 || res.status === 500) {
+        await new Promise((r) => setTimeout(r, 2500));
+        res = await callGemini();
+      }
       if (!res.ok) {
         const t = await res.text();
-        return NextResponse.json({ ok: false, error: "ai_failed", detail: t.slice(0, 300) }, { status: 502 });
+        return NextResponse.json({ ok: false, error: "ai_failed", detail: `${res.status} ${t}`.slice(0, 300) }, { status: 502 });
       }
       const json = await res.json();
       text = (json?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("");
@@ -94,7 +100,7 @@ export async function POST(request: Request) {
       bill_discount_percent: Math.min(100, Math.max(0, Number(parsed.bill_discount_percent) || 0)),
       items,
     });
-  } catch {
-    return NextResponse.json({ ok: false, error: "server_error" }, { status: 500 });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: "server_error", detail: String((e as Error)?.message || "").slice(0, 200) }, { status: 500 });
   }
 }

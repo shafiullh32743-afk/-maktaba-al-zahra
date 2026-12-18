@@ -166,30 +166,58 @@ function mergeVolumes(rows: Row[]): Row[] {
   return out.filter((_, i) => !drop.has(i));
 }
 
-// تصویر چھوٹی کریں تاکہ اپلوڈ تیز ہو
-function compressImage(file: File, maxSide = 1800, quality = 0.85): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("read"));
-    reader.onload = () => {
-      const img = new window.Image();
-      img.onerror = () => reject(new Error("img"));
-      img.onload = () => {
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("ctx"));
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", quality).split(",")[1]);
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
-  });
+// تصویر چھوٹی کریں تاکہ اپلوڈ تیز ہو (موبائل کی بڑی تصویریں بھی چلتی ہیں)
+async function loadBitmap(file: File): Promise<{ src: CanvasImageSource; w: number; h: number }> {
+  try {
+    if (typeof createImageBitmap === "function") {
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" } as ImageBitmapOptions);
+      return { src: bmp, w: bmp.width, h: bmp.height };
+    }
+  } catch {
+    // پرانا طریقہ آزمائیں
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new window.Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("img"));
+      im.src = url;
+    });
+    return { src: img, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+}
+
+async function compressImage(file: File): Promise<string> {
+  const { src, w, h } = await loadBitmap(file);
+  if (!w || !h) throw new Error("img");
+  // بھیجنے کا حجم 2.5MB سے کم رکھیں (Vercel کی حد 4.5MB ہے)
+  const steps: [number, number][] = [
+    [1800, 0.85],
+    [1500, 0.8],
+    [1200, 0.75],
+    [1000, 0.7],
+  ];
+  let last = "";
+  for (const [maxSide, quality] of steps) {
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("ctx");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+    last = canvas.toDataURL("image/jpeg", quality).split(",")[1] || "";
+    canvas.width = 0;
+    canvas.height = 0;
+    if (last && last.length < 2.5 * 1024 * 1024) return last;
+  }
+  if (!last) throw new Error("img");
+  return last;
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -228,24 +256,39 @@ export default function BillUpload({
     setError("");
     setStage("reading");
     try {
+      const lname = (file.name || "").toLowerCase();
       let mediaType = file.type;
+      if (!mediaType) {
+        if (lname.endsWith(".pdf")) mediaType = "application/pdf";
+        else if (/\.(jpe?g|png|webp|gif|heic|heif)$/.test(lname)) mediaType = "image/jpeg";
+      }
       let data: string;
-      if (file.type === "application/pdf") {
+      if (mediaType === "application/pdf") {
         if (file.size > 3 * 1024 * 1024) throw new Error("PDF بڑی ہے (3MB سے کم ہو)۔ بل کی تصویر کھینچ کر اپلوڈ کریں۔");
         data = await fileToBase64(file);
-      } else if (file.type.startsWith("image/")) {
+      } else if (mediaType.startsWith("image/")) {
         data = await compressImage(file);
         mediaType = "image/jpeg";
       } else {
         throw new Error("صرف تصویر یا PDF اپلوڈ کریں");
       }
 
-      const res = await fetch("/api/parse-bill", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mediaType, data }),
-      });
-      let json: { ok?: boolean; error?: string; items?: { title: string; author: string; quantity: number; unit_price: number; discount_percent?: number }[]; invoice_no?: string; bill_total?: number; bill_discount_percent?: number } = {};
+      let res: Response;
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 70000);
+        res = await fetch("/api/parse-bill", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mediaType, data }),
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+      } catch {
+        throw new Error("انٹرنیٹ کمزور ہے یا جواب میں بہت دیر لگی۔ نیٹ چیک کر کے دوبارہ کوشش کریں");
+      }
+      if (res.status === 413) throw new Error("تصویر بہت بڑی ہے۔ دوبارہ، ذرا دور سے یا کم کوالٹی میں کھینچیں");
+      let json: { ok?: boolean; error?: string; detail?: string; items?: { title: string; author: string; quantity: number; unit_price: number; discount_percent?: number }[]; invoice_no?: string; bill_total?: number; bill_discount_percent?: number } = {};
       try {
         json = await res.json();
       } catch {
@@ -253,7 +296,11 @@ export default function BillUpload({
       }
       if (!json.ok) {
         if (json.error === "key_missing") throw new Error("AI کی چابی (GEMINI_API_KEY) شامل نہیں ہوئی۔ ہدایات کے مطابق چابی Vercel اور .env.local میں ڈالیں۔");
-        throw new Error("بل پڑھا نہیں جا سکا۔ صاف تصویر کے ساتھ دوبارہ کوشش کریں");
+        const d = (json as { detail?: string }).detail || "";
+        if (/429|quota|RESOURCE_EXHAUSTED/i.test(d)) throw new Error("AI کی آج/اس منٹ کی حد پوری ہو گئی ہے۔ ایک منٹ بعد دوبارہ کوشش کریں");
+        if (/503|overloaded|UNAVAILABLE/i.test(d)) throw new Error("AI سروس ابھی مصروف ہے۔ تھوڑی دیر بعد دوبارہ کوشش کریں");
+        if (/API key|API_KEY|permission|403|401/i.test(d)) throw new Error("AI کی چابی کا مسئلہ ہے (چابی غلط یا بند)۔ Vercel میں GEMINI_API_KEY چیک کریں");
+        throw new Error("بل پڑھا نہیں جا سکا۔ صاف تصویر کے ساتھ دوبارہ کوشش کریں" + (d ? ` (${d.slice(0, 90)})` : ""));
       }
       const items = json.items || [];
       if (items.length === 0) throw new Error("بل میں کوئی کتاب نہیں ملی");
@@ -281,7 +328,12 @@ export default function BillUpload({
       setAllDisc(json.bill_discount_percent ? String(json.bill_discount_percent) : "");
       setStage("review");
     } catch (e) {
-      setError((e as Error).message);
+      const m = (e as Error).message;
+      setError(
+        ["img", "read", "ctx"].includes(m)
+          ? "یہ تصویر کھل نہیں سکی (شاید HEIC فارمیٹ یا بہت بڑی)۔ کیمرے سے براہِ راست تصویر کھینچیں یا گیلری سے JPG چنیں"
+          : m
+      );
       setStage("pick");
     }
   };

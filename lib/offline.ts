@@ -18,7 +18,7 @@ export function cacheGet<T>(key: string): { t: number; v: T } | null {
 }
 
 // اہم صفحات اور ان کی جاوا اسکرپٹ/سٹائل فائلیں پہلے سے محفوظ کروا لیں تاکہ نیٹ بند ہونے پر بھی کھل سکیں
-const CACHE_NAME = "maktaba-v3"; // sw.js والا نام ہی ہونا چاہیے
+const CACHE_NAME = "maktaba-v4"; // sw.js والا نام ہی ہونا چاہیے
 
 export async function warmPages(urls: string[]) {
   if (typeof navigator === "undefined" || !navigator.onLine || typeof caches === "undefined") return;
