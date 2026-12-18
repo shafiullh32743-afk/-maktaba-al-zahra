@@ -31,6 +31,10 @@ import {
   Eye,
   Share2,
   Camera,
+  ChevronDown,
+  Pencil,
+  Clock,
+  CalendarDays,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import { cacheGet, cacheSet, warmPages, isNetworkError, readQueue, writeQueue, QueuedInvoice } from "@/lib/offline";
@@ -143,6 +147,9 @@ export default function InvoicesPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
+  const [filterRange, setFilterRange] = useState<"" | "today" | "week" | "month">("");
+  const [editingDraftId, setEditingDraftId] = useState<number | null>(null);
+  const [editingDraftNumber, setEditingDraftNumber] = useState("");
 
   const [showModal, setShowModal] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
@@ -259,6 +266,43 @@ export default function InvoicesPage() {
     if (!window.confirm(`بل #${String(d.payload.invoiceData.invoice_number || "")} منسوخ کریں؟ یہ ہمیشہ کے لیے ہٹ جائے گا۔`)) return;
     await supabase.from("invoice_drafts").delete().eq("id", d.id);
     loadDrafts();
+  };
+
+  const removeDraftRow = async (id: number) => {
+    await supabase.from("invoice_drafts").delete().eq("id", id);
+    loadDrafts();
+  };
+
+  // محفوظ شدہ بل کو فارم میں کھولیں تاکہ کتابیں بڑھائی/گھٹائی جا سکیں
+  const openEditDraft = (d: DraftRow) => {
+    const p = d.payload;
+    resetForm();
+    const cid = p.invoiceData.customer_id;
+    if (cid) setSelectedCustomerId(String(cid));
+    else if (p.invoiceData.walk_in_name || p.customerName) {
+      setSelectedCustomerId("__new__");
+      setWalkInName(String(p.invoiceData.walk_in_name || p.customerName || ""));
+    }
+    setRemarks(String(p.invoiceData.remarks || ""));
+    setIsZakat(!!p.isZakat);
+    setSelectedItems(
+      p.lines.map((l) => ({
+        book_id: l.book_id,
+        manual: l.manual,
+        title: l.title,
+        quantity: l.quantity,
+        unit_price: l.unit_price,
+        total_price: l.total_price,
+      }))
+    );
+    if (p.lines.length === 0) setManualSubtotal(String(p.invoiceData.subtotal || ""));
+    setDiscountMode("amount");
+    setDiscountAmount(String(p.invoiceData.discount_amount || 0));
+    setAmountPaid(String(p.invoiceData.amount_paid || 0));
+    setDueDate(String(p.invoiceData.due_date || ""));
+    setEditingDraftId(d.id);
+    setEditingDraftNumber(String(p.invoiceData.invoice_number || ""));
+    setShowModal(true);
   };
 
   // محفوظ شدہ بل کو عام بل کی شکل دیں تاکہ پرنٹ / شیئر ہو سکے
@@ -672,6 +716,26 @@ export default function InvoicesPage() {
       : discountInput;
   const computedTotal = Math.max(0, effectiveSubtotal - discountRupees);
 
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const rangeFrom =
+    filterRange === "today"
+      ? startOfToday.getTime()
+      : filterRange === "week"
+      ? startOfToday.getTime() - 6 * 86400000
+      : filterRange === "month"
+      ? new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 1).getTime()
+      : 0;
+  const todayInvoices = invoices.filter((i) => new Date(i.created_at).getTime() >= startOfToday.getTime());
+  const todaySales = todayInvoices.reduce((sum, i) => sum + (Number(i.total_amount) || 0), 0);
+  const todayCount = todayInvoices.length;
+  const statusCounts = {
+    all: invoices.length,
+    unpaid: invoices.filter((i) => i.payment_status === "unpaid").length,
+    partial: invoices.filter((i) => i.payment_status === "partial").length,
+    paid: invoices.filter((i) => i.payment_status === "paid").length,
+  };
+
   const filteredInvoices = invoices.filter((inv) => {
     const term = search.trim().toLowerCase();
     const cust = getCustomerInfo(inv);
@@ -680,7 +744,8 @@ export default function InvoicesPage() {
       inv.invoice_number.toLowerCase().includes(term) ||
       cust.name.toLowerCase().includes(term);
     const matchesStatus = filterStatus ? inv.payment_status === filterStatus : true;
-    return matchesSearch && matchesStatus;
+    const matchesRange = rangeFrom === 0 || new Date(inv.created_at).getTime() >= rangeFrom;
+    return matchesSearch && matchesStatus && matchesRange;
   });
 
   const totalOutstanding = invoices
@@ -714,6 +779,8 @@ export default function InvoicesPage() {
   })();
 
   const resetForm = () => {
+    setEditingDraftId(null);
+    setEditingDraftNumber("");
     setSelectedCustomerId("");
     setWalkInName("");
     setRemarks("");
@@ -747,6 +814,12 @@ export default function InvoicesPage() {
       return;
     }
 
+    const draftIdAtSave = editingDraftId;
+    if (draftIdAtSave && typeof navigator !== "undefined" && !navigator.onLine) {
+      setSaveError("محفوظ شدہ بل میں ترمیم کے لیے نیٹ ضروری ہے");
+      return;
+    }
+
     setSaving(true);
     setSaveError(null);
 
@@ -757,7 +830,7 @@ export default function InvoicesPage() {
     else if (paid > 0) status = "partial";
 
     const invoiceData = {
-      invoice_number: generateInvoiceNumber(),
+      invoice_number: editingDraftNumber || generateInvoiceNumber(),
       customer_id:
         selectedCustomerId && selectedCustomerId !== "__new__"
           ? parseInt(selectedCustomerId)
@@ -799,6 +872,7 @@ export default function InvoicesPage() {
     const queueThis = () => {
       const entry = makeEntry();
       writeQueue([entry, ...readQueue()]);
+      if (draftIdAtSave) removeDraftRow(draftIdAtSave);
       setSaving(false);
       setShowModal(false);
       resetForm();
@@ -809,11 +883,14 @@ export default function InvoicesPage() {
     // محفوظ کریں: بل ابھی بنتا نہیں، سٹاک نہیں گھٹتا — بعد میں تصدیق یا منسوخ
     if (asDraft) {
       const entry = makeEntry();
-      const { error: dErr } = await supabase
-        .from("invoice_drafts")
-        .insert({ payload: entry, customer_name: entry.customerName || null, total });
+      const draftBody = { payload: entry, customer_name: entry.customerName || null, total };
+      const { error: dErr } = draftIdAtSave
+        ? await supabase.from("invoice_drafts").update(draftBody).eq("id", draftIdAtSave)
+        : await supabase.from("invoice_drafts").insert(draftBody);
       if (dErr) {
-        setSaveError("محفوظ نہیں ہو سکا: " + dErr.message + " (invoice-drafts-setup.sql چلائی ہے؟ نیٹ بھی ضروری ہے)");
+        const msg = "بل محفوظ نہیں ہو سکا: " + dErr.message + "\n\nپہلے Supabase میں invoice-drafts-setup.sql چلانی ضروری ہے، اور نیٹ بھی چاہیے۔";
+        setSaveError(msg);
+        alert(msg);
         setSaving(false);
         return;
       }
@@ -821,7 +898,11 @@ export default function InvoicesPage() {
       setShowModal(false);
       resetForm();
       loadDrafts();
-      alert(`بل #${invoiceData.invoice_number} محفوظ ہو گیا۔ ادائیگی کے بعد اوپر "محفوظ شدہ بل" سے تصدیق کریں، یا منسوخ کریں۔`);
+      alert(
+        draftIdAtSave
+          ? `بل #${invoiceData.invoice_number} کی تبدیلیاں محفوظ ہو گئیں۔`
+          : `بل #${invoiceData.invoice_number} محفوظ ہو گیا۔ ادائیگی کے بعد اوپر "محفوظ شدہ بل" سے تصدیق کریں، یا منسوخ کریں۔`
+      );
       return;
     }
 
@@ -875,6 +956,11 @@ export default function InvoicesPage() {
           invoice_id: newInvoice.id,
         });
         if (zErr) alert("بل محفوظ ہو گیا مگر زکوٰۃ میں درج نہیں ہوا: " + zErr.message + "\n(zakat-setup3.sql چلائی ہے؟)");
+      }
+
+      if (draftIdAtSave) {
+        await supabase.from("invoice_drafts").delete().eq("id", draftIdAtSave);
+        loadDrafts();
       }
 
       setSaving(false);
@@ -1306,102 +1392,155 @@ export default function InvoicesPage() {
           <h1 className="text-sm font-bold text-slate-800">مكتبہ الزھراء</h1>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">بل / انوائس 📄</h2>
-            <p className="text-xs text-slate-500 mt-0.5">کل {invoices.length} انوائسز کا ریکارڈ</p>
-          </div>
+        {/* ---------- سرخی ---------- */}
+        <div className="relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-800 via-emerald-700 to-teal-700 p-5 sm:p-7 shadow-xl shadow-emerald-900/15">
+          <div className="pointer-events-none absolute -left-10 -top-12 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
+          <div className="pointer-events-none absolute -bottom-16 right-10 h-48 w-48 rounded-full bg-teal-300/10 blur-3xl" />
+          <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-4">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-white ring-1 ring-white/25 backdrop-blur">
+                <FileText size={24} />
+              </span>
+              <div>
+                <h2 className="text-2xl font-extrabold tracking-tight text-white">بل / انوائس</h2>
+                <p className="mt-1 text-xs text-emerald-50/80">
+                  کل {invoices.length} انوائسز · {customerGroups.length} گاہک{drafts.length > 0 ? ` · ${drafts.length} محفوظ شدہ` : ""}
+                </p>
+              </div>
+            </div>
 
-          <button
-            onClick={openAddModal}
-            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition shadow-xs"
-          >
-            <Plus size={15} />
-            <span>نئی انوائس بنائیں</span>
-          </button>
+            <button
+              onClick={openAddModal}
+              className="group inline-flex w-full items-center justify-center gap-3 rounded-2xl bg-white px-6 py-3.5 text-sm font-extrabold text-emerald-800 shadow-lg shadow-emerald-950/25 ring-1 ring-white/60 transition duration-200 hover:-translate-y-0.5 hover:bg-emerald-50 hover:shadow-xl active:translate-y-0 active:scale-[0.98] sm:w-auto"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm transition duration-200 group-hover:rotate-90">
+                <Plus size={18} strokeWidth={3} />
+              </span>
+              <span>نئی انوائس بنائیں</span>
+            </button>
+          </div>
         </div>
 
         {(!online || queueN > 0) && (
-          <div className={`mb-4 rounded-xl border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${online ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-slate-800 border-slate-700 text-white"}`}>
+          <div className={`mb-5 rounded-2xl border p-3.5 text-xs flex flex-wrap items-center justify-between gap-2 ${online ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-slate-800 border-slate-700 text-white"}`}>
             <span>
               {!online ? "📴 آف لائن ہیں — بل بن سکتے ہیں، نیٹ آتے ہی خود محفوظ ہو جائیں گے۔" : ""}
               {queueN > 0 ? ` ⏳ ${queueN} بل سنک کے منتظر ہیں` : ""}
             </span>
             {online && queueN > 0 && (
-              <button onClick={syncQueue} disabled={syncing} className="rounded-lg bg-amber-600 text-white px-3 py-1.5 font-semibold disabled:opacity-60">
+              <button onClick={syncQueue} disabled={syncing} className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white disabled:opacity-60">
                 {syncing ? "سنک ہو رہا ہے..." : "ابھی سنک کریں"}
               </button>
             )}
           </div>
         )}
 
-        {drafts.length > 0 && (
-          <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-            <p className="text-xs font-bold text-amber-800 mb-2">📝 محفوظ شدہ بل ({drafts.length}) — ادائیگی کے بعد تصدیق کریں یا منسوخ</p>
-            <div className="space-y-2">
-              {drafts.map((d) => (
-                <div key={d.id} className="rounded-lg border border-amber-100 bg-white p-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs">
-                    <p className="font-bold text-slate-800">
-                      #{String(d.payload.invoiceData.invoice_number || "")} · {d.customer_name || "گاہک کا نام نہیں"}
-                    </p>
-                    <p className="text-slate-500 mt-0.5">
-                      {d.payload.lines.length} عنوان · {d.payload.lines.reduce((s2, l) => s2 + (Number(l.quantity) || 0), 0)} کتابیں · کل {Number(d.total).toLocaleString()} روپے
-                    </p>
+        {/* ---------- خلاصہ ---------- */}
+        {loaded && (
+          <div className="mb-6 grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {[
+              { label: "آج کی فروخت", value: `${todaySales.toLocaleString()} روپے`, sub: `${todayCount} بل`, icon: <CalendarDays size={18} />, accent: "bg-emerald-500", bubble: "bg-emerald-50 text-emerald-600", valueCls: "text-slate-900" },
+              { label: "کل آمدنی", value: `${totalRevenue.toLocaleString()} روپے`, sub: "تمام بلوں کا مجموعہ", icon: <TrendingUp size={18} />, accent: "bg-sky-500", bubble: "bg-sky-50 text-sky-600", valueCls: "text-slate-900" },
+              { label: "بقایا رقم", value: `${totalOutstanding.toLocaleString()} روپے`, sub: "غیر ادا شدہ", icon: <AlertCircle size={18} />, accent: "bg-rose-500", bubble: "bg-rose-50 text-rose-600", valueCls: "text-rose-600" },
+              { label: "کل انوائسز", value: String(totalBillsCount), sub: `${statusCounts.paid} ادا شدہ`, icon: <FileText size={18} />, accent: "bg-violet-500", bubble: "bg-violet-50 text-violet-600", valueCls: "text-slate-900" },
+            ].map((c) => (
+              <div key={c.label} className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <span className={`absolute inset-x-0 top-0 h-1 ${c.accent}`} />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-slate-400">{c.label}</p>
+                    <p className={`mt-1.5 truncate text-lg font-extrabold ${c.valueCls}`}>{c.value}</p>
+                    <p className="mt-0.5 text-[10.5px] text-slate-400">{c.sub}</p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      onClick={() => shareInvoicePdf(draftInvoice(d), draftItems(d))}
-                      disabled={sharingId === d.payload.tempId}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 text-emerald-700 px-3 py-1.5 text-[11px] font-bold hover:bg-emerald-50 disabled:opacity-40"
-                    >
-                      <Share2 size={13} /> {sharingId === d.payload.tempId ? "بن رہی ہے..." : "شیئر"}
-                    </button>
-                    <button
-                      onClick={() => handlePrintInvoice(draftInvoice(d), draftItems(d))}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 text-slate-600 px-3 py-1.5 text-[11px] font-bold hover:bg-slate-50"
-                    >
-                      <Printer size={13} /> پرنٹ
-                    </button>
-                    <button
-                      onClick={() => openConfirmDraft(d)}
-                      className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 text-[11px] font-bold hover:bg-emerald-700"
-                    >
-                      ✅ تصدیق
-                    </button>
-                    <button
-                      onClick={() => cancelDraft(d)}
-                      className="rounded-lg border border-rose-200 text-rose-600 px-3 py-1.5 text-[11px] font-bold hover:bg-rose-50"
-                    >
-                      ❌ منسوخ
-                    </button>
-                  </div>
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${c.bubble}`}>{c.icon}</span>
                 </div>
-              ))}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ---------- محفوظ شدہ بل ---------- */}
+        {drafts.length > 0 && (
+          <div className="mb-6 rounded-2xl border border-amber-200 bg-gradient-to-b from-amber-50 to-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="flex items-center gap-2 text-sm font-bold text-amber-900">
+                <Clock size={16} /> محفوظ شدہ بل <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[11px]">{drafts.length}</span>
+              </p>
+              <p className="hidden sm:block text-[11px] text-amber-700">ادائیگی کے بعد تصدیق کریں، ترمیم کریں یا منسوخ</p>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {drafts.map((d) => {
+                const age = Math.floor((Date.now() - new Date(d.created_at).getTime()) / 86400000);
+                const qty = d.payload.lines.reduce((s2, l) => s2 + (Number(l.quantity) || 0), 0);
+                return (
+                  <div key={d.id} className="rounded-xl border border-amber-100 bg-white p-3.5 shadow-xs">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-800">👤 {d.customer_name || "گاہک کا نام نہیں"}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-400" dir="ltr" style={{ textAlign: "right" }}>
+                          #{String(d.payload.invoiceData.invoice_number || "")} · {age <= 0 ? "آج" : `${age} دن پہلے`}
+                        </p>
+                      </div>
+                      <div className="text-left shrink-0">
+                        <p className="text-sm font-extrabold text-slate-900">{Number(d.total).toLocaleString()} روپے</p>
+                        <p className="text-[11px] text-slate-400">
+                          {d.payload.lines.length} عنوان · {qty} کتابیں
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                      <button onClick={() => openEditDraft(d)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50">
+                        <Pencil size={12} /> ترمیم
+                      </button>
+                      <button
+                        onClick={() => shareInvoicePdf(draftInvoice(d), draftItems(d))}
+                        disabled={sharingId === d.payload.tempId}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"
+                      >
+                        <Share2 size={12} /> {sharingId === d.payload.tempId ? "بن رہی ہے..." : "شیئر"}
+                      </button>
+                      <button onClick={() => handlePrintInvoice(draftInvoice(d), draftItems(d))} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50">
+                        <Printer size={12} /> پرنٹ
+                      </button>
+                      <span className="flex-1" />
+                      <button onClick={() => cancelDraft(d)} className="rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-50">
+                        ❌ منسوخ
+                      </button>
+                      <button onClick={() => openConfirmDraft(d)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-700">
+                        ✅ تصدیق
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
 
         {confirmDraft && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={() => !draftBusy && setConfirmDraft(null)}>
-            <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-              <h3 className="text-sm font-bold text-slate-800">بل کی تصدیق</h3>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm" onClick={() => !draftBusy && setConfirmDraft(null)}>
+            <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <h3 className="text-base font-bold text-slate-900">بل کی تصدیق</h3>
               <p className="mt-1 text-xs text-slate-500">
-                #{String(confirmDraft.payload.invoiceData.invoice_number || "")} · کل {Number(confirmDraft.total).toLocaleString()} روپے
+                {confirmDraft.customer_name || "گاہک"} · #{String(confirmDraft.payload.invoiceData.invoice_number || "")}
               </p>
-              <label className="mt-3 block text-xs font-semibold text-slate-600">ادا شدہ رقم</label>
+              <div className="mt-4 flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3">
+                <span className="text-xs font-semibold text-slate-500">کل رقم</span>
+                <span className="text-lg font-extrabold text-slate-900">{Number(confirmDraft.total).toLocaleString()} روپے</span>
+              </div>
+              <label className="mt-4 block text-xs font-semibold text-slate-600">ادا شدہ رقم</label>
               <input
                 type="number"
                 value={confirmPaid}
                 onChange={(e) => setConfirmPaid(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-200"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100"
               />
               <p className="mt-2 text-[11px] text-slate-400">تصدیق پر بل بن جائے گا اور کتابوں کا سٹاک گھٹ جائے گا۔</p>
-              <div className="mt-4 flex justify-end gap-2">
-                <button onClick={() => setConfirmDraft(null)} disabled={draftBusy} className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs text-slate-600">
+              <div className="mt-5 grid grid-cols-2 gap-2">
+                <button onClick={() => setConfirmDraft(null)} disabled={draftBusy} className="rounded-xl border border-slate-200 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">
                   واپس
                 </button>
-                <button onClick={doConfirmDraft} disabled={draftBusy} className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+                <button onClick={doConfirmDraft} disabled={draftBusy} className="rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50">
                   {draftBusy ? "ہو رہا ہے..." : "✅ تصدیق کریں"}
                 </button>
               </div>
@@ -1409,246 +1548,241 @@ export default function InvoicesPage() {
           </div>
         )}
 
-        {loaded && (
-          <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
-                <FileText size={18} />
-              </div>
-              <div>
-                <p className="text-[11px] text-slate-400 font-medium">کل انوائسز</p>
-                <p className="text-base font-bold text-slate-800">{totalBillsCount}</p>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0">
-                <TrendingUp size={18} />
-              </div>
-              <div>
-                <p className="text-[11px] text-slate-400 font-medium">کل آمدنی</p>
-                <p className="text-base font-bold text-slate-800">{totalRevenue.toLocaleString()} روپے</p>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 shadow-xs flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center flex-shrink-0">
-                <AlertCircle size={18} />
-              </div>
-              <div>
-                <p className="text-[11px] text-rose-600 font-semibold">بقایا رقم (غیر ادا شدہ)</p>
-                <p className="text-base font-bold text-rose-700">{totalOutstanding.toLocaleString()} روپے</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="mb-6 flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search
-              size={15}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-            />
+        {/* ---------- تلاش اور فلٹر ---------- */}
+        <div className="mb-5 space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="relative">
+            <Search size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="انوائس نمبر یا گاہک کے نام سے تلاش کریں..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-9 pl-3 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition shadow-xs"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-3 text-sm transition focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-emerald-100"
             />
           </div>
-
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white p-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition sm:w-48"
-          >
-            <option value="">تمام حالات</option>
-            <option value="unpaid">غیر ادا شدہ</option>
-            <option value="partial">جزوی ادائیگی</option>
-            <option value="paid">ادا شدہ</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["", "سب", statusCounts.all],
+                  ["unpaid", "غیر ادا شدہ", statusCounts.unpaid],
+                  ["partial", "جزوی", statusCounts.partial],
+                  ["paid", "ادا شدہ", statusCounts.paid],
+                ] as const
+              ).map(([k, label, n]) => (
+                <button
+                  key={k}
+                  onClick={() => setFilterStatus(k)}
+                  className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${
+                    filterStatus === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {label} <span className={filterStatus === k ? "text-white/70" : "text-slate-400"}>{n}</span>
+                </button>
+              ))}
+            </div>
+            <span className="hidden h-5 w-px bg-slate-200 sm:block" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["", "ہمیشہ"],
+                  ["today", "آج"],
+                  ["week", "7 دن"],
+                  ["month", "اس مہینے"],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  onClick={() => setFilterRange(k)}
+                  className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${
+                    filterRange === k ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {loaded && totalOutstanding > 0 && (
-          <div className="mb-3 flex items-center justify-between gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5">
             <p className="text-xs font-semibold text-amber-800">
-              {filterStatus || search.trim() ? "نظر آنے والی انوائسز میں" : "کل"} بقایا
+              {filterStatus || search.trim() || filterRange ? "نظر آنے والی انوائسز میں" : "کل"} بقایا
             </p>
             <button
               onClick={() => markManyPaid(filteredInvoices, "نظر آنے والی")}
-              className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-emerald-700 transition"
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
             >
               ✅ تمام غیر ادا شدہ کو ادا شدہ کریں
             </button>
           </div>
         )}
 
+        {/* ---------- فہرست ---------- */}
         {!loaded ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="h-36 rounded-xl border border-slate-200 bg-white p-4 animate-pulse" />
+              <div key={i} className="h-40 animate-pulse rounded-2xl border border-slate-200 bg-white" />
             ))}
           </div>
         ) : filteredInvoices.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-xs">
-            <span className="text-4xl mb-2 block">🧾</span>
-            <p className="text-xs text-slate-500">کوئی انوائس موجود نہیں ہے</p>
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center">
+            <span className="mb-3 block text-5xl">🧾</span>
+            <p className="text-sm font-semibold text-slate-600">کوئی انوائس موجود نہیں ہے</p>
+            <p className="mt-1 text-xs text-slate-400">اوپر "نئی انوائس بنائیں" سے شروع کریں</p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             {customerGroups.map((group) => {
               const open = search.trim() !== "" || !!expandedGroups[group.key];
               return (
-              <div key={group.key} className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <button
-                  onClick={() => setExpandedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))}
-                  className="w-full min-w-0 p-4 flex items-center justify-between gap-3 text-right hover:bg-slate-50 transition"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-emerald-700 truncate">👤 {group.name}</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {group.invoices.length} انوائسز{group.phone ? ` • ${group.phone}` : ""}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 flex-shrink-0">
-                    <div className="text-left">
-                      <p className="text-xs font-bold text-slate-800">{group.total.toLocaleString()} روپے</p>
-                      {group.balance > 0 && (
-                        <p className="text-[11px] font-semibold text-rose-600">بقایا: {group.balance.toLocaleString()}</p>
-                      )}
+                <div key={group.key} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <button
+                    onClick={() => setExpandedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))}
+                    className="flex w-full min-w-0 items-center justify-between gap-3 p-4 text-right transition hover:bg-slate-50/70"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-500 to-emerald-700 text-sm font-bold text-white shadow-sm">
+                        {(group.name || "?").trim().charAt(0).toUpperCase()}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-900">{group.name}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          {group.invoices.length} انوائسز{group.phone ? ` · ${group.phone}` : ""}
+                        </p>
+                      </div>
                     </div>
-                    <span className="text-slate-400 text-xs">{open ? "▲" : "▼"}</span>
-                  </div>
-                </button>
-                {open && (
-                <div className="border-t border-slate-100 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {group.balance > 0 && (
-                    <div className="col-span-full flex items-center justify-between gap-2 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2">
-                      <p className="text-xs font-semibold text-rose-700">کل بقایا: {Math.round(group.balance).toLocaleString()} روپے</p>
-                      <button
-                        onClick={() => sendDuesReminder(group.name, group.phone, group.invoices)}
-                        className="rounded-lg bg-[#25D366] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#20BD5A] transition"
-                      >
-                        💬 واٹس ایپ پر یاددہانی بھیجیں
-                      </button>
-                      <button
-                        onClick={() => markManyPaid(group.invoices, group.name)}
-                        className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-emerald-700 transition"
-                      >
-                        ✅ سب ادا شدہ
-                      </button>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <div className="text-left">
+                        <p className="text-sm font-extrabold text-slate-900">{group.total.toLocaleString()} روپے</p>
+                        {group.balance > 0 ? (
+                          <p className="text-[11px] font-bold text-rose-600">بقایا {group.balance.toLocaleString()}</p>
+                        ) : (
+                          <p className="text-[11px] font-semibold text-emerald-600">✓ حساب صاف</p>
+                        )}
+                      </div>
+                      <ChevronDown size={18} className={`text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+                    </div>
+                  </button>
+
+                  {open && (
+                    <div className="grid grid-cols-1 gap-3.5 border-t border-slate-100 bg-slate-50/60 p-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {group.balance > 0 && (
+                        <div className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5">
+                          <p className="text-xs font-bold text-rose-700">کل بقایا: {Math.round(group.balance).toLocaleString()} روپے</p>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              onClick={() => sendDuesReminder(group.name, group.phone, group.invoices)}
+                              className="rounded-lg bg-[#25D366] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#20BD5A]"
+                            >
+                              💬 واٹس ایپ پر یاددہانی
+                            </button>
+                            <button
+                              onClick={() => markManyPaid(group.invoices, group.name)}
+                              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                            >
+                              ✅ سب ادا شدہ
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {group.invoices.map((inv) => {
+                        const status = statusLabel(inv.payment_status);
+                        const balance = inv.total_amount - inv.amount_paid;
+                        const cust = getCustomerInfo(inv);
+                        const total = Number(inv.total_amount) || 0;
+                        const pct = total > 0 ? Math.min(100, Math.round(((Number(inv.amount_paid) || 0) / total) * 100)) : 0;
+                        const accent = inv.payment_status === "paid" ? "bg-emerald-500" : inv.payment_status === "partial" ? "bg-amber-400" : "bg-rose-400";
+
+                        return (
+                          <div key={inv.id} className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+                            <div className={`h-1 ${accent}`} />
+                            <div className="flex-1 p-4">
+                              <div className="mb-2.5 flex items-center justify-between gap-2">
+                                <p className="text-sm font-extrabold text-slate-900" dir="ltr">
+                                  #{inv.invoice_number}
+                                  {inv.pending && <span className="ms-1.5 rounded border border-amber-200 bg-amber-100 px-1 py-0.5 text-[9px] text-amber-700">⏳ سنک باقی</span>}
+                                </p>
+                                <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${status.color}`}>{status.label}</span>
+                              </div>
+
+                              <p className="truncate text-xs font-semibold text-slate-600">👤 {cust.name}</p>
+                              <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+                                <CalendarDays size={12} /> {new Date(inv.created_at).toLocaleDateString("ur-PK")}
+                              </p>
+
+                              <div className="mt-3.5 grid grid-cols-3 gap-2 text-center">
+                                <div className="rounded-lg bg-slate-50 py-2">
+                                  <p className="text-[10px] text-slate-400">کل</p>
+                                  <p className="text-xs font-extrabold text-slate-900">{total.toLocaleString()}</p>
+                                </div>
+                                <div className="rounded-lg bg-emerald-50 py-2">
+                                  <p className="text-[10px] text-emerald-600">ادا شدہ</p>
+                                  <p className="text-xs font-extrabold text-emerald-700">{(Number(inv.amount_paid) || 0).toLocaleString()}</p>
+                                </div>
+                                <div className={`rounded-lg py-2 ${balance > 0 ? "bg-rose-50" : "bg-slate-50"}`}>
+                                  <p className={`text-[10px] ${balance > 0 ? "text-rose-500" : "text-slate-400"}`}>باقی</p>
+                                  <p className={`text-xs font-extrabold ${balance > 0 ? "text-rose-600" : "text-slate-400"}`}>{Math.max(0, balance).toLocaleString()}</p>
+                                </div>
+                              </div>
+
+                              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                                <div className={`h-full rounded-full ${accent}`} style={{ width: `${pct}%` }} />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 bg-slate-50/70 px-3 py-2.5">
+                              {inv.payment_status !== "paid" && balance > 0 && (
+                                <button
+                                  onClick={() => sendDuesReminder(cust.name, cust.phone, [inv])}
+                                  className="rounded-lg border border-green-200 bg-green-50 px-2.5 py-1 text-[11px] font-semibold text-green-700 transition hover:bg-green-100"
+                                  title="واٹس ایپ پر اس بل کی یاددہانی"
+                                >
+                                  💬 یاددہانی
+                                </button>
+                              )}
+                              {inv.payment_status !== "paid" && (
+                                <button
+                                  onClick={() => handleMarkPaid(inv)}
+                                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                                >
+                                  ادا شدہ
+                                </button>
+                              )}
+                              <button
+                                onClick={() => openStockModal(inv)}
+                                className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-100"
+                                title="اس بل کی کتابیں سٹاک میں شامل کریں"
+                              >
+                                + سٹاک
+                              </button>
+                              <span className="flex-1" />
+                              <button onClick={() => handlePreviewInvoice(inv)} className="rounded-md p-1.5 text-slate-500 transition hover:bg-white hover:text-slate-900" title="پیش نظارہ">
+                                <Eye size={15} />
+                              </button>
+                              <button onClick={() => handlePrintInvoice(inv)} className="rounded-md p-1.5 text-slate-500 transition hover:bg-white hover:text-slate-900" title="پرنٹ کریں">
+                                <Printer size={15} />
+                              </button>
+                              <button
+                                onClick={() => shareInvoicePdf(inv)}
+                                disabled={sharingId === inv.id}
+                                className="rounded-md p-1.5 text-emerald-600 transition hover:bg-white hover:text-emerald-800 disabled:opacity-40"
+                                title="PDF شیئر کریں"
+                              >
+                                <Share2 size={15} />
+                              </button>
+                              <button onClick={() => setConfirmDeleteId(inv.id)} className="rounded-md p-1.5 text-slate-400 transition hover:bg-white hover:text-rose-600" title="حذف کریں">
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
-            {group.invoices.map((inv) => {
-              const status = statusLabel(inv.payment_status);
-              const balance = inv.total_amount - inv.amount_paid;
-              const cust = getCustomerInfo(inv);
-
-              return (
-                <div
-                  key={inv.id}
-                  className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between shadow-xs hover:border-slate-300 hover:shadow-sm transition-all group"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <p className="text-xs font-bold text-slate-800" dir="ltr">
-                        #{inv.invoice_number}
-                        {inv.pending && <span className="ms-1.5 text-[9px] bg-amber-100 text-amber-700 border border-amber-200 rounded px-1 py-0.5">⏳ سنک باقی</span>}
-                      </p>
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded-md font-semibold border ${status.color}`}
-                      >
-                        {status.label}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-emerald-700 font-semibold mb-1 truncate">
-                      👤 گاہک: {cust.name}
-                    </p>
-
-                    <p className="text-[11px] text-slate-400">
-                      {new Date(inv.created_at).toLocaleDateString("ur-PK")}
-                    </p>
-
-                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
-                      <span className="text-xs text-slate-500">کل رقم:</span>
-                      <span className="text-sm font-bold text-slate-900">
-                        {Number(inv.total_amount).toLocaleString()} روپے
-                      </span>
-                    </div>
-
-                    {balance > 0 && (
-                      <div className="flex items-center justify-between text-[11px] mt-1">
-                        <span className="text-rose-600 font-medium">بقایا رقم:</span>
-                        <span className="font-bold text-rose-600">
-                          {balance.toLocaleString()} روپے
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-1.5">
-                    {inv.payment_status !== "paid" && balance > 0 && (
-                      <button
-                        onClick={() => sendDuesReminder(cust.name, cust.phone, [inv])}
-                        className="px-2.5 py-1 rounded-lg bg-green-50 border border-green-200 text-green-700 hover:bg-green-100 transition text-[11px] font-semibold"
-                        title="واٹس ایپ پر اس بل کی یاددہانی"
-                      >
-                        💬 یاددہانی
-                      </button>
-                    )}
-                    {inv.payment_status !== "paid" && (
-                      <button
-                        onClick={() => handleMarkPaid(inv)}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition text-[11px] font-semibold"
-                      >
-                        ادا شدہ
-                      </button>
-                    )}
-                    <button
-                      onClick={() => openStockModal(inv)}
-                      className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 hover:bg-sky-100 transition text-[11px] font-semibold"
-                      title="اس بل کی کتابیں سٹاک میں شامل کریں"
-                    >
-                      + سٹاک
-                    </button>
-                    <button
-                      onClick={() => handlePreviewInvoice(inv)}
-                      className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-50 rounded-md transition"
-                      title="پیش نظارہ"
-                    >
-                      <Eye size={15} />
-                    </button>
-                    <button
-                      onClick={() => handlePrintInvoice(inv)}
-                      className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-50 rounded-md transition"
-                      title="پرنٹ کریں"
-                    >
-                      <Printer size={15} />
-                    </button>
-                    <button
-                      onClick={() => shareInvoicePdf(inv)}
-                      disabled={sharingId === inv.id}
-                      className="p-1.5 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded-md transition disabled:opacity-40"
-                      title="PDF شیئر کریں"
-                    >
-                      <Share2 size={15} />
-                    </button>
-                    <button
-                      onClick={() => setConfirmDeleteId(inv.id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-50 rounded-md transition"
-                      title="حذف کریں"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
                 </div>
-              );
-            })}
-                </div>
-                )}
-              </div>
               );
             })}
           </div>
@@ -1810,28 +1944,42 @@ export default function InvoicesPage() {
         </div>
       )}
 
+      {!showModal && (
+        <button
+          onClick={openAddModal}
+          aria-label="نئی انوائس"
+          className="fixed bottom-20 left-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xl shadow-emerald-900/30 transition active:scale-95 md:hidden"
+        >
+          <Plus size={26} strokeWidth={2.5} />
+        </button>
+      )}
+
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-5 w-full max-w-lg shadow-xl relative animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
-            <button
-              onClick={() => {
-                setShowModal(false);
-                resetForm();
-              }}
-              className="absolute left-4 top-4 text-slate-400 hover:text-slate-600"
-            >
-              <X size={18} />
-            </button>
-
-            <h3 className="text-base font-bold text-slate-800 mb-4">نئی انوائس بنائیں</h3>
-
-            {saveError && (
-              <div className="mb-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-xs px-3 py-2">
-                {saveError}
+          <div className="relative max-h-[93vh] w-full max-w-5xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-gradient-to-l from-emerald-800 to-emerald-700 px-5 py-4 shadow-md">
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  {editingDraftId ? `محفوظ شدہ بل میں ترمیم · #${editingDraftNumber}` : "نئی انوائس بنائیں"}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-emerald-100/80">
+                  {editingDraftId ? "کتابیں بڑھائیں یا گھٹائیں، پھر تبدیلیاں محفوظ کریں یا انوائس بنا دیں" : "کتابیں چنیں، رعایت اور ادائیگی لکھیں"}
+                </p>
               </div>
-            )}
+              <button
+                onClick={() => {
+                  setShowModal(false);
+                  resetForm();
+                }}
+                className="rounded-xl bg-white/10 p-2 text-white transition hover:bg-white/25"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="p-5">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-5">
+            <div className="md:col-span-3 space-y-3 text-xs">
               <div>
                 <label className="block text-slate-700 mb-1 font-semibold">گاہک منتخب کریں (اختیاری)</label>
                 <select
@@ -2046,10 +2194,19 @@ export default function InvoicesPage() {
                 </div>
               </div>
 
-              {selectedItems.length > 0 && (
-                <p className="text-xs font-bold text-emerald-700">
-                  بل میں {selectedItems.length} عنوان — کل {itemsQtyTotal} کتابیں
+            </div>
+
+            <div className="md:col-span-2 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-extrabold text-slate-800">🧾 بل کی کتابیں</p>
+                <p className="text-[11px] font-semibold text-emerald-700">
+                  {selectedItems.length} عنوان · {itemsQtyTotal} کتابیں
                 </p>
+              </div>
+              {selectedItems.length === 0 && (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 py-6 text-center text-[11px] text-slate-400">
+                  ابھی کوئی کتاب شامل نہیں — بائیں طرف سے کتاب چنیں
+                </div>
               )}
 
               {selectedItems.length > 0 && (
@@ -2150,23 +2307,41 @@ export default function InvoicesPage() {
                 )}
               </div>
 
-              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5 flex justify-between items-center">
-                <span className="text-xs font-bold text-emerald-800">کل واجب الادا رقم:</span>
-                <span className="font-extrabold text-emerald-800 text-base">
-                  {computedTotal.toLocaleString()} روپے
-                </span>
+              <div className="rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-800 p-4 text-white shadow-md">
+                <div className="flex items-center justify-between text-[11px] text-emerald-100">
+                  <span>فرعی مجموعہ</span>
+                  <span>{effectiveSubtotal.toLocaleString()} روپے</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px] text-emerald-100">
+                  <span>رعایت</span>
+                  <span>- {discountRupees.toLocaleString()} روپے</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between border-t border-white/20 pt-2">
+                  <span className="text-xs font-bold">کل واجب الادا</span>
+                  <span className="text-xl font-extrabold">{computedTotal.toLocaleString()} روپے</span>
+                </div>
               </div>
 
               <div>
-                <label className="block text-slate-700 mb-1 font-semibold">
-                  ادا شدہ رقم (روپے)
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="block text-slate-700 font-semibold">ادا شدہ رقم (روپے)</label>
+                  <button
+                    type="button"
+                    onClick={() => setAmountPaid(String(computedTotal))}
+                    className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
+                  >
+                    پوری رقم
+                  </button>
+                </div>
                 <input
                   type="number"
                   value={amountPaid}
                   onChange={(e) => setAmountPaid(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 p-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                  باقی رقم: {Math.max(0, computedTotal - (parseFloat(amountPaid) || 0)).toLocaleString()} روپے
+                </p>
               </div>
 
               <div>
@@ -2180,35 +2355,40 @@ export default function InvoicesPage() {
                   className="w-full rounded-lg border border-slate-200 p-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
               </div>
-            </div>
+              {saveError && (
+                <p className="rounded-lg border border-rose-100 bg-rose-50 px-3 py-2 text-xs text-rose-600">{saveError}</p>
+              )}
 
-            <div className="mt-5 flex gap-2 justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowModal(false);
-                  resetForm();
-                }}
-                className="px-3.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-medium hover:bg-slate-50 transition"
-              >
-                منسوخ
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSave(true)}
-                disabled={saving}
-                className="px-3.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition disabled:opacity-50"
-              >
-                📝 محفوظ کریں
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSave(false)}
-                disabled={saving}
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition disabled:opacity-50"
-              >
-                {saving ? "محفوظ ہو رہا ہے..." : "انوائس بنائیں"}
-              </button>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowModal(false);
+                    resetForm();
+                  }}
+                  className="rounded-xl border border-slate-200 py-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
+                >
+                  منسوخ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSave(true)}
+                  disabled={saving}
+                  className="rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                >
+                  {editingDraftId ? "📝 تبدیلیاں محفوظ" : "📝 محفوظ کریں"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSave(false)}
+                  disabled={saving}
+                  className="col-span-2 rounded-xl bg-gradient-to-l from-emerald-600 to-emerald-700 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-700/20 transition hover:from-emerald-700 hover:to-emerald-800 disabled:opacity-50"
+                >
+                  {saving ? "محفوظ ہو رہا ہے..." : "✅ انوائس بنائیں"}
+                </button>
+              </div>
+            </div>
+            </div>
             </div>
           </div>
         </div>

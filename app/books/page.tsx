@@ -590,7 +590,7 @@ function BooksPageInner() {
   const [inStockOnly, setInStockOnly] = useState(false);
   const [showWishlistOnly, setShowWishlistOnly] = useState(false);
   const [showFilterSidebar, setShowFilterSidebar] = useState(false);
-  const [stockTab, setStockTab] = useState<"all" | "in" | "low" | "out" | "noimg" | "sale">("all");
+  const [stockTab, setStockTab] = useState<"all" | "in" | "low" | "out" | "noimg" | "sale" | "new" | "restock">("all");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [visibleCount, setVisibleCount] = useState(60);
   const [saleTargets, setSaleTargets] = useState<number[] | null>(null);
@@ -816,7 +816,20 @@ function BooksPageInner() {
     });
   };
 
+  // ری سٹاک کا ریکارڈ (book_flags): کس کتاب کا سٹاک کب بھرا گیا
+  const [restockedAt, setRestockedAt] = useState<Record<string, string>>({});
+  const loadRestock = async () => {
+    const { data, error } = await supabase.from("book_flags").select("book_id, restocked_at");
+    if (error || !data) return;
+    const m: Record<string, string> = {};
+    (data as { book_id: number; restocked_at: string }[]).forEach((r) => {
+      m[String(r.book_id)] = r.restocked_at;
+    });
+    setRestockedAt(m);
+  };
+
   const fetchBooks = async () => {
+    loadRestock();
     setLoaded(false);
     const { data, error } = await supabase
       .from("books")
@@ -1956,6 +1969,21 @@ ${itemsList}
   const isDup = (b: Book) => (dupCounts.get(dupKey(b.title)) || 0) > 1;
   const dupTotal = books.filter((b) => isDup(b)).length;
 
+  // نئی کتب: تازہ ترین 30؛ ری سٹاک: پچھلے 14 دن میں سٹاک بھری گئی (سٹاک میں موجود)
+  const newSet = new Set(
+    [...books]
+      .filter((b) => (b.stock ?? 0) > 0)
+      .sort((a, b) => Number(b.id) - Number(a.id))
+      .slice(0, 30)
+      .map((b) => String(b.id))
+  );
+  const restockCut = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const restockTime = (b: Book) => {
+    const t = restockedAt[String(b.id)];
+    return t ? new Date(t).getTime() : 0;
+  };
+  const restockSet = new Set(books.filter((b) => (b.stock ?? 0) > 0 && restockTime(b) >= restockCut).map((b) => String(b.id)));
+
   const shownBooks = (() => {
     const list = filteredBooks.filter((b) => {
       const st = b.stock ?? 0;
@@ -1964,10 +1992,13 @@ ${itemsList}
       if (stockTab === "out") return st <= 0;
       if (stockTab === "noimg") return !b.image_url;
       if (stockTab === "sale") return isOnSale(b);
+      if (stockTab === "new") return newSet.has(String(b.id));
+      if (stockTab === "restock") return restockSet.has(String(b.id));
       return true;
     });
     const arr = [...list];
-    if (sortBy === "new") arr.sort((a, b) => Number(b.id) - Number(a.id));
+    if (sortBy === "new" && stockTab === "restock") arr.sort((a, b) => restockTime(b) - restockTime(a));
+    else if (sortBy === "new") arr.sort((a, b) => Number(b.id) - Number(a.id));
     else if (sortBy === "name") arr.sort((a, b) => String(a.title).localeCompare(String(b.title), "ur"));
     else if (sortBy === "priceAsc") arr.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
     else if (sortBy === "priceDesc") arr.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
@@ -2284,19 +2315,21 @@ ${itemsList}
           )}
 
           {/* کتب کا خلاصہ */}
-          <div className="mb-5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="mb-5 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
             {[
               { key: "all", label: "کل کتب", value: String(statTotal), tone: "bg-emerald-50 text-emerald-600", icon: "📚" },
               { key: "in", label: "سٹاک میں", value: String(statIn), tone: "bg-sky-50 text-sky-600", icon: "✅" },
               { key: "low", label: "کم سٹاک", value: String(statLow), tone: "bg-amber-50 text-amber-600", icon: "⚠️" },
               { key: "out", label: "ختم", value: String(statOut), tone: "bg-rose-50 text-rose-500", icon: "⛔" },
               { key: "noimg", label: "تصویر کے بغیر", value: String(statNoImg), tone: "bg-violet-50 text-violet-600", icon: "🖼️" },
+              { key: "new", label: "نئی کتب", value: String(newSet.size), tone: "bg-emerald-50 text-emerald-700", icon: "🆕" },
+              { key: "restock", label: "ری سٹاک (14 دن)", value: String(restockSet.size), tone: "bg-sky-50 text-sky-700", icon: "🔄" },
               { key: "value", label: "سٹاک کی مالیت", value: "Rs " + Math.round(statValue).toLocaleString("en-US"), tone: "bg-teal-50 text-teal-600", icon: "💰" },
             ].map((c) => (
               <button
                 key={c.key}
                 type="button"
-                onClick={() => c.key !== "value" && setStockTab(c.key as "all" | "in" | "low" | "out" | "noimg" | "sale")}
+                onClick={() => c.key !== "value" && setStockTab(c.key as "all" | "in" | "low" | "out" | "noimg" | "sale" | "new" | "restock")}
                 className={`text-start rounded-3xl border p-3.5 transition-all hover:-translate-y-0.5 ${
                   darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-100 shadow-[0_2px_14px_rgba(15,23,42,0.05)]"
                 } ${stockTab === c.key ? "ring-2 ring-emerald-300" : ""}`}
@@ -2374,6 +2407,8 @@ ${itemsList}
                   ["out", "ختم"],
                   ["noimg", "تصویر نہیں"],
                   ["sale", "🔥 سیل پر"],
+                  ["new", "🆕 نئی"],
+                  ["restock", "🔄 ری سٹاک"],
                 ] as const
               ).map(([k, label]) => (
                 <button
