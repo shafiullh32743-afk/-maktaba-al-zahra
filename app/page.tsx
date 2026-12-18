@@ -589,42 +589,90 @@ export default function DashboardPage() {
     };
   }, []);
 
+  // پہلے فون میں محفوظ ڈیٹا فوراً دکھائیں (آف لائن/سست نیٹ میں بھی ڈیش بورڈ چلے)
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("maktaba-oc-dashboard");
+      if (!raw) return;
+      const c = JSON.parse(raw)?.v;
+      if (!c) return;
+      if (c.books) setBooks(c.books);
+      if (c.orders) setOrders(c.orders);
+      if (c.invoices) setInvoices(c.invoices);
+      if (c.invoiceItems) setInvoiceItems(c.invoiceItems);
+      if (c.expenses) setExpenses(c.expenses);
+      if (c.customers) setCustomersList(c.customers);
+      if (c.suppliers) setSupplierList(c.suppliers);
+      if (c.supOrders) setSupOrders(c.supOrders);
+      if (c.supPays) setSupPays(c.supPays);
+      if (c.returns) setReturnsList(c.returns);
+      if (c.reviews) setReviewsList(c.reviews);
+      if (typeof c.alertCount === "number") setAlertCount(c.alertCount);
+      setLoaded(true);
+    } catch {}
+  }, []);
+
   useEffect(() => {
     const fetchAll = async () => {
-      const { data: booksData } = await supabase
-        .from("books")
-        .select("*")
-        .order("id", { ascending: true });
-      if (booksData) setBooks(booksData);
-
-      const { data: ordersData } = await supabase.from("orders").select("*");
-      if (ordersData) setOrders(ordersData);
-
-      const { data: invoicesData } = await supabase.from("invoices").select("*");
-      if (invoicesData) setInvoices(invoicesData);
-
-      const { data: invoiceItemsData } = await supabase.from("invoice_items").select("invoice_id, book_id, item_title, quantity, total_price");
-      if (invoiceItemsData) setInvoiceItems(invoiceItemsData);
-
-      const { data: expensesData } = await supabase.from("expenses").select("*");
-      if (expensesData) setExpenses(expensesData);
-
-      // باقی ماڈیولز: کوئی ٹیبل نہ ہو تو خاموشی سے چھوڑ دیں
-      const safe = async (table: string, setter: (rows: any[]) => void) => {
+      // سب درخواستیں ایک ساتھ (پہلے ایک کے بعد ایک ہوتی تھیں، اسی لیے دیر لگتی تھی)
+      const get = async (table: string, cols = "*", order?: string): Promise<any[] | null> => {
         try {
-          const { data, error } = await supabase.from(table).select("*");
-          if (!error && data) setter(data);
-        } catch {}
+          let q = supabase.from(table).select(cols);
+          if (order) q = q.order(order, { ascending: true });
+          const { data, error } = await q;
+          return !error && data ? (data as any[]) : null;
+        } catch {
+          return null;
+        }
       };
-      await Promise.all([
-        safe("customers", setCustomersList),
-        safe("suppliers", setSupplierList),
-        safe("supplier_orders", setSupOrders),
-        safe("supplier_payments", setSupPays),
-        safe("book_returns", setReturnsList),
-        safe("reviews", setReviewsList),
-        safe("stock_alerts", (rows) => setAlertCount(rows.length)),
+      const [booksData, ordersData, invoicesData, invoiceItemsData, expensesData, cust, sup, supO, supP, ret, rev, alerts] = await Promise.all([
+        get("books", "*", "id"),
+        get("orders"),
+        get("invoices"),
+        get("invoice_items", "invoice_id, book_id, item_title, quantity, total_price"),
+        get("expenses"),
+        get("customers"),
+        get("suppliers"),
+        get("supplier_orders"),
+        get("supplier_payments"),
+        get("book_returns"),
+        get("reviews"),
+        get("stock_alerts"),
       ]);
+
+      // نیٹ نہ ہو تو بنیادی ٹیبل نہیں آئیں گے: پرانا محفوظ ڈیٹا ہی رہنے دیں
+      if (!booksData && !ordersData && !invoicesData) {
+        setLoaded(true);
+        return;
+      }
+
+      if (booksData) setBooks(booksData);
+      if (ordersData) setOrders(ordersData);
+      if (invoicesData) setInvoices(invoicesData);
+      if (invoiceItemsData) setInvoiceItems(invoiceItemsData);
+      if (expensesData) setExpenses(expensesData);
+      if (cust) setCustomersList(cust);
+      if (sup) setSupplierList(sup);
+      if (supO) setSupOrders(supO);
+      if (supP) setSupPays(supP);
+      if (ret) setReturnsList(ret);
+      if (rev) setReviewsList(rev);
+      if (alerts) setAlertCount(alerts.length);
+
+      try {
+        localStorage.setItem(
+          "maktaba-oc-dashboard",
+          JSON.stringify({
+            t: Date.now(),
+            v: {
+              books: booksData, orders: ordersData, invoices: invoicesData, invoiceItems: invoiceItemsData, expenses: expensesData,
+              customers: cust, suppliers: sup, supOrders: supO, supPays: supP, returns: ret, reviews: rev, alertCount: alerts ? alerts.length : undefined,
+            },
+          })
+        );
+      } catch {
+        // جگہ کم ہو تو محفوظ نہ کریں
+      }
 
       setLoaded(true);
       setLastUpdated(new Date());

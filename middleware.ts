@@ -30,8 +30,18 @@ export async function middleware(request: NextRequest) {
   // سرور سے تصدیق (جعلی کوکی نہیں چلے گی)
   let hasSession = false;
   try {
-    const { data } = await supabase.auth.getUser();
-    hasSession = !!data.user;
+    // getClaims: ٹوکن کی جانچ سرور کے اندر ہی ہو جاتی ہے، Supabase تک نیٹ کا چکر نہیں لگتا (ہر کلک تیز)
+    const auth = supabase.auth as unknown as {
+      getClaims?: () => Promise<{ data: { claims?: unknown } | null }>;
+      getUser: () => Promise<{ data: { user: unknown } }>;
+    };
+    if (typeof auth.getClaims === "function") {
+      const { data } = await auth.getClaims();
+      hasSession = !!data?.claims;
+    } else {
+      const { data } = await auth.getUser();
+      hasSession = !!data.user;
+    }
   } catch {
     hasSession = false;
   }
