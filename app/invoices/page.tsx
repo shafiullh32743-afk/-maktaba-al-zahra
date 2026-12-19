@@ -37,7 +37,7 @@ import {
   CalendarDays,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
-import { cacheGet, cacheSet, warmPages, isNetworkError, readQueue, writeQueue, QueuedInvoice } from "@/lib/offline";
+import { cacheGet, cacheSet, warmPages, fetchAllRows, isNetworkError, readQueue, writeQueue, QueuedInvoice } from "@/lib/offline";
 import { buildMenu } from "@/lib/adminMenu";
 
 interface Customer {
@@ -83,6 +83,16 @@ interface Invoice {
   customers?: { name: string; phone?: string; address?: string; email?: string };
   pending?: boolean; // آف لائن بنا، سنک باقی
 }
+
+// ڈیلیوری کے نام کے آپشن (اردو نام بل کی لائن میں محفوظ ہوتا ہے، پرنٹ میں انگریزی)
+const DELIVERY_OPTIONS: { ur: string; en: string }[] = [
+  { ur: "ڈیلیوری چارجز", en: "Delivery Charges" },
+  { ur: "TCS ڈیلیوری", en: "TCS Delivery" },
+  { ur: "لیپرڈز ڈیلیوری", en: "Leopards Delivery" },
+  { ur: "ڈاک خرچ", en: "Postage" },
+];
+const DELIVERY_TITLE = DELIVERY_OPTIONS[0].ur;
+const isDeliveryName = (t?: string | null) => !!t && DELIVERY_OPTIONS.some((o) => o.ur === t);
 
 interface LineItem {
   book_id: number | null;
@@ -173,6 +183,8 @@ export default function InvoicesPage() {
   const lastScanRef = useRef<{ code: string; time: number }>({ code: "", time: 0 });
   const [manualSubtotal, setManualSubtotal] = useState("");
   const [discountAmount, setDiscountAmount] = useState("0");
+  const [deliveryCharge, setDeliveryCharge] = useState("");
+  const [deliveryName, setDeliveryName] = useState(DELIVERY_TITLE);
   const [discountMode, setDiscountMode] = useState<"amount" | "percent">("amount");
   const [amountPaid, setAmountPaid] = useState("0");
   const [dueDate, setDueDate] = useState("");
@@ -285,8 +297,14 @@ export default function InvoicesPage() {
     }
     setRemarks(String(p.invoiceData.remarks || ""));
     setIsZakat(!!p.isZakat);
+    const bookLines = p.lines.filter((l) => !(l.manual && isDeliveryName(l.title)));
+    const delLine = p.lines.find((l) => l.manual && isDeliveryName(l.title));
+    if (delLine) {
+      setDeliveryCharge(String(delLine.total_price));
+      setDeliveryName(delLine.title);
+    }
     setSelectedItems(
-      p.lines.map((l) => ({
+      bookLines.map((l) => ({
         book_id: l.book_id,
         manual: l.manual,
         title: l.title,
@@ -295,7 +313,7 @@ export default function InvoicesPage() {
         total_price: l.total_price,
       }))
     );
-    if (p.lines.length === 0) setManualSubtotal(String(p.invoiceData.subtotal || ""));
+    if (bookLines.length === 0) setManualSubtotal(String(p.invoiceData.subtotal || ""));
     setDiscountMode("amount");
     setDiscountAmount(String(p.invoiceData.discount_amount || 0));
     setAmountPaid(String(p.invoiceData.amount_paid || 0));
@@ -342,16 +360,28 @@ export default function InvoicesPage() {
   };
 
   const fetchData = async () => {
-    setLoaded(false);
+    const early = cacheGet<{ invoices: Invoice[]; customers: Customer[]; books: Book[] }>("maktaba-oc-invoices");
+    if (early && invoices.length === 0 && early.v.books.length > 0) {
+      // محفوظ ڈیٹا فوراً دکھائیں
+      const q0 = readQueue();
+      setInvoices([...pendingToInvoices(q0), ...early.v.invoices]);
+      setCustomers(early.v.customers);
+      setBooks(applyQueueToBooks(early.v.books, q0));
+      setLoaded(true);
+    } else if (invoices.length === 0) {
+      setLoaded(false);
+    }
     const q = readQueue();
     setQueueN(q.length);
     let invoicesData: Invoice[] | null = null;
     let customersData: Customer[] | null = null;
     let booksData: Book[] | null = null;
     try {
-      const r1 = await supabase.from("invoices").select("*, customers(name, phone, address, email)").order("id", { ascending: false });
-      const r2 = await supabase.from("customers").select("id, name, phone, whatsapp_number, address, email");
-      const r3 = await supabase.from("books").select("id, title, price, stock, barcode");
+      const [r1, r2, r3] = await Promise.all([
+        supabase.from("invoices").select("*, customers(name, phone, address, email)").order("id", { ascending: false }),
+        supabase.from("customers").select("id, name, phone, whatsapp_number, address, email"),
+        fetchAllRows<Book>((a, b) => supabase.from("books").select("id, title, price, stock, barcode").order("id", { ascending: true }).range(a, b)),
+      ]);
       if (!r1.error && !r2.error && !r3.error && r1.data && r2.data && r3.data) {
         invoicesData = r1.data as Invoice[];
         customersData = r2.data as Customer[];
@@ -714,7 +744,8 @@ export default function InvoicesPage() {
     discountMode === "percent"
       ? Math.round((effectiveSubtotal * Math.min(Math.max(discountInput, 0), 100)) / 100)
       : discountInput;
-  const computedTotal = Math.max(0, effectiveSubtotal - discountRupees);
+  const deliveryAmt = Math.max(0, parseFloat(deliveryCharge) || 0);
+  const computedTotal = Math.max(0, effectiveSubtotal - discountRupees) + deliveryAmt;
 
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
@@ -788,6 +819,8 @@ export default function InvoicesPage() {
     setSelectedItems([]);
     setManualSubtotal("");
     setDiscountAmount("0");
+    setDeliveryCharge("");
+    setDeliveryName(DELIVERY_TITLE);
     setDiscountMode("amount");
     setAmountPaid("0");
     setDueDate("");
@@ -854,14 +887,19 @@ export default function InvoicesPage() {
       return {
         tempId: -Date.now(),
         invoiceData,
-        lines: selectedItems.map((it) => ({
-          book_id: it.book_id,
-          title: it.title,
-          manual: it.manual,
-          quantity: it.quantity,
-          unit_price: it.unit_price,
-          total_price: it.total_price,
-        })),
+        lines: [
+          ...selectedItems.map((it) => ({
+            book_id: it.book_id,
+            title: it.title,
+            manual: it.manual,
+            quantity: it.quantity,
+            unit_price: it.unit_price,
+            total_price: it.total_price,
+          })),
+          ...(deliveryAmt > 0
+            ? [{ book_id: null, title: deliveryName, manual: true, quantity: 1, unit_price: deliveryAmt, total_price: deliveryAmt }]
+            : []),
+        ],
         isZakat: isZakat && total > 0,
         zakatNote: `بل ${invoiceData.invoice_number}${remarks.trim() ? " · " + remarks.trim() : ""}`,
         createdAt: new Date().toISOString(),
@@ -1078,7 +1116,11 @@ export default function InvoicesPage() {
     }
   };
 
-  const buildInvoiceHtml = (invoice: Invoice, items: LineItem[]) => {
+  const buildInvoiceHtml = (invoice: Invoice, allItems: LineItem[]) => {
+    const isDel = (it: LineItem) => isDeliveryName(it.item_title || it.books?.title);
+    const delName = DELIVERY_OPTIONS.find((o) => o.ur === (allItems.find(isDel)?.item_title || ""))?.en || "Delivery Charges";
+    const items = allItems.filter((it) => !isDel(it));
+    const deliveryTotal = allItems.filter(isDel).reduce((sum, it) => sum + (Number(it.total_price) || 0), 0);
     const cust = getCustomerInfo(invoice);
     const dateObj = new Date(invoice.created_at);
     const dateStr = dateObj.toLocaleDateString("en-GB");
@@ -1154,6 +1196,14 @@ export default function InvoicesPage() {
             }:</span>
             <span style="font-weight: bold;">${Number(invoice.discount_amount).toFixed(2)}</span>
           </div>
+          ${
+            deliveryTotal > 0
+              ? `<div style="display: flex; justify-content: space-between; margin-bottom: 3px;">
+            <span>${delName}:</span>
+            <span style="font-weight: bold;">${deliveryTotal.toFixed(2)}</span>
+          </div>`
+              : ""
+          }
           <div class="grand-total">
             <span>Net Total:</span>
             <span>${Number(invoice.total_amount).toFixed(2)}</span>
@@ -2307,6 +2357,33 @@ export default function InvoicesPage() {
                 )}
               </div>
 
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-slate-700 font-semibold">🚚 ڈیلیوری خرچ (اختیاری)</label>
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {DELIVERY_OPTIONS.map((o) => (
+                    <button
+                      key={o.ur}
+                      type="button"
+                      onClick={() => setDeliveryName(o.ur)}
+                      className={`rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                        deliveryName === o.ur ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {o.ur}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  value={deliveryCharge}
+                  onChange={(e) => setDeliveryCharge(e.target.value)}
+                  placeholder="رقم لکھیں، مثلاً 300"
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+                <p className="mt-1 text-[10.5px] text-slate-400">رقم لکھیں تو بل میں "{deliveryName}" کے نام سے الگ جمع ہو گی (رعایت اس پر نہیں لگتی)</p>
+              </div>
+
               <div className="rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-800 p-4 text-white shadow-md">
                 <div className="flex items-center justify-between text-[11px] text-emerald-100">
                   <span>فرعی مجموعہ</span>
@@ -2316,6 +2393,12 @@ export default function InvoicesPage() {
                   <span>رعایت</span>
                   <span>- {discountRupees.toLocaleString()} روپے</span>
                 </div>
+                {deliveryAmt > 0 && (
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-emerald-100">
+                    <span>{deliveryName}</span>
+                    <span>+ {deliveryAmt.toLocaleString()} روپے</span>
+                  </div>
+                )}
                 <div className="mt-2 flex items-center justify-between border-t border-white/20 pt-2">
                   <span className="text-xs font-bold">کل واجب الادا</span>
                   <span className="text-xl font-extrabold">{computedTotal.toLocaleString()} روپے</span>

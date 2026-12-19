@@ -29,15 +29,20 @@ import {
   Globe,
   Banknote as DebtIcon,
   Moon as ZakatIcon,
+  Flame,
 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import { buildMenu } from "@/lib/adminMenu";
+import { isOnSale, salePercent } from "@/lib/sale";
 
 interface Book {
   id: string | number;
   title: string;
   slug?: string;
   author: string;
+  price?: number | null;
+  sale_price?: number | null;
+  sale_ends_at?: string | null;
 }
 
 export default function AuthorsPage() {
@@ -86,6 +91,54 @@ export default function AuthorsPage() {
     );
     return matchesAuthor || matchesBook;
   });
+
+  // ---- مصنف کی تمام کتب پر سیل ----
+  const [saleAuthor, setSaleAuthor] = useState<string | null>(null);
+  const [salePct, setSalePct] = useState("");
+  const [saleEnd, setSaleEnd] = useState("");
+  const [saleBusy, setSaleBusy] = useState(false);
+
+  const openSale = (author: string) => {
+    const list = authorMap[author] || [];
+    const on = list.filter((b) => isOnSale(b));
+    setSalePct(on.length > 0 ? String(salePercent(on[0])) : "");
+    const end = on.find((b) => b.sale_ends_at)?.sale_ends_at;
+    setSaleEnd(end ? String(end).slice(0, 10) : "");
+    setSaleAuthor(author);
+  };
+
+  const applyAuthorSale = async (clear: boolean) => {
+    if (!saleAuthor) return;
+    const pct = Number(salePct);
+    if (!clear && (!(pct > 0) || pct >= 100)) {
+      alert("رعایت کی فیصد 1 سے 99 کے درمیان لکھیں");
+      return;
+    }
+    setSaleBusy(true);
+    const updates = (authorMap[saleAuthor] || [])
+      .filter((b) => clear || Number(b.price) > 0)
+      .map((b) => ({
+        id: b.id,
+        sale_price: clear ? null : Math.max(1, Math.round(Number(b.price) * (1 - pct / 100))),
+        sale_ends_at: clear ? null : saleEnd || null,
+      }));
+    const results = await Promise.all(
+      updates.map((u) => supabase.from("books").update({ sale_price: u.sale_price, sale_ends_at: u.sale_ends_at }).eq("id", u.id))
+    );
+    setSaleBusy(false);
+    const failed = results.find((r) => r.error);
+    if (failed?.error) {
+      alert("سیل محفوظ نہیں ہو سکی: " + failed.error.message);
+      return;
+    }
+    setBooks((prev) =>
+      prev.map((b) => {
+        const u = updates.find((x) => x.id === b.id);
+        return u ? { ...b, sale_price: u.sale_price, sale_ends_at: u.sale_ends_at } : b;
+      })
+    );
+    setSaleAuthor(null);
+  };
 
   const handleSaveAuthor = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -398,6 +451,22 @@ export default function AuthorsPage() {
                         </span>
                       </div>
 
+                      <div className="flex items-center gap-1">
+                      {(() => {
+                        const onN = authorMap[author].filter((b) => isOnSale(b)).length;
+                        return (
+                          <button
+                            onClick={() => openSale(author)}
+                            title="اس مصنف کی تمام کتب پر سیل"
+                            className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                              onN > 0 ? "border-rose-500 bg-rose-500 text-white" : darkMode ? "border-rose-900 bg-rose-950 text-rose-300" : "border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
+                            }`}
+                          >
+                            <Flame size={12} />
+                            {onN > 0 ? `سیل ${salePercent(authorMap[author].find((b) => isOnSale(b)) as Book)}%` : "سیل"}
+                          </button>
+                        );
+                      })()}
                       <button
                         onClick={() => openModalForEdit(author)}
                         className={`p-1 rounded-md transition ${darkMode ? "text-slate-400 hover:text-emerald-400 hover:bg-slate-800" : "text-slate-400 hover:text-emerald-600 hover:bg-slate-50"}`}
@@ -405,6 +474,7 @@ export default function AuthorsPage() {
                       >
                         <Edit2 size={14} />
                       </button>
+                      </div>
                     </div>
 
                     <Link
@@ -446,6 +516,93 @@ export default function AuthorsPage() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {saleAuthor && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+              <div className={`relative w-full max-w-md rounded-2xl border p-5 shadow-xl ${darkMode ? "bg-slate-900 border-slate-800 text-slate-100" : "bg-white border-slate-200 text-slate-800"}`}>
+                <button onClick={() => setSaleAuthor(null)} className="absolute left-3 top-3 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  <X size={18} />
+                </button>
+                <h3 className="flex items-center gap-2 text-base font-extrabold">
+                  <Flame size={18} className="text-rose-500" /> سیل لگائیں
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  {saleAuthor} کی تمام {(authorMap[saleAuthor] || []).length} کتب پر
+                </p>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {[10, 15, 20, 25, 30, 40, 50].map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => setSalePct(String(p))}
+                      className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
+                        salePct === String(p) ? "border-rose-500 bg-rose-500 text-white" : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-rose-50"
+                      }`}
+                    >
+                      {p}%
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                  <label className="block">
+                    <span className="mb-1 block font-semibold">رعایت فیصد</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      value={salePct}
+                      onChange={(e) => setSalePct(e.target.value)}
+                      placeholder="مثلاً 20"
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-slate-800 focus:border-rose-400 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold">آخری تاریخ (اختیاری)</span>
+                    <input
+                      type="date"
+                      value={saleEnd}
+                      onChange={(e) => setSaleEnd(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-slate-800 focus:border-rose-400 focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                {Number(salePct) > 0 && Number(salePct) < 100 && (
+                  <div className="mt-3 max-h-36 space-y-1 overflow-y-auto rounded-lg bg-rose-50 p-2.5 text-[11px] text-rose-900">
+                    {(authorMap[saleAuthor] || []).slice(0, 6).map((b) => (
+                      <div key={b.id} className="flex justify-between gap-2">
+                        <span className="truncate">{b.title}</span>
+                        <span className="shrink-0 font-bold">
+                          <s className="opacity-60">{Number(b.price) || 0}</s> → {Math.max(1, Math.round((Number(b.price) || 0) * (1 - Number(salePct) / 100)))}
+                        </span>
+                      </div>
+                    ))}
+                    {(authorMap[saleAuthor] || []).length > 6 && <p className="opacity-70">… اور {(authorMap[saleAuthor] || []).length - 6} کتابیں</p>}
+                  </div>
+                )}
+
+                <div className="mt-4 flex gap-2">
+                  <button
+                    onClick={() => applyAuthorSale(false)}
+                    disabled={saleBusy}
+                    className="flex-1 rounded-xl bg-gradient-to-l from-rose-600 to-rose-500 py-2.5 text-sm font-bold text-white shadow disabled:opacity-60"
+                  >
+                    {saleBusy ? "لگ رہی ہے..." : "🔥 سیل لگائیں"}
+                  </button>
+                  {(authorMap[saleAuthor] || []).some((b) => isOnSale(b) || Number(b.sale_price) > 0) && (
+                    <button
+                      onClick={() => applyAuthorSale(true)}
+                      disabled={saleBusy}
+                      className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-60"
+                    >
+                      سیل ختم کریں
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

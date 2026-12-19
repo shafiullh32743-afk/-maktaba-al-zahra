@@ -3,7 +3,7 @@
 import { useState, useEffect, ChangeEvent, Suspense } from "react";
 import Link from "next/link";
 import { searchFilter, normalizeUrdu } from "@/lib/search";
-import { cacheGet, cacheSet, warmPages } from "@/lib/offline";
+import { cacheGet, cacheSet, warmPages, fetchAllRows } from "@/lib/offline";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import {
@@ -295,15 +295,15 @@ async function buildBooksPdf(list: Book[], groupByCategory: boolean): Promise<Bl
 
   const COLS: { label: string; w: number; align: "center" | "right" }[] = [
     { label: "#", w: 70, align: "center" },
-    { label: "کتاب کا نام", w: 400, align: "right" },
-    { label: "مصنف", w: 250, align: "right" },
-    { label: "زمرہ", w: 180, align: "right" },
-    { label: "قیمت", w: 120, align: "center" },
+    { label: "کتاب کا نام", w: 370, align: "right" },
+    { label: "مصنف", w: 240, align: "right" },
+    { label: "زمرہ", w: 170, align: "right" },
+    { label: "قیمت", w: 160, align: "center" },
     { label: "سٹاک", w: 100, align: "center" },
   ];
 
   type Row =
-    | { kind: "book"; cells: string[][]; h: number }
+    | { kind: "book"; cells: string[][]; h: number; sale: boolean }
     | { kind: "heading"; text: string; h: number };
 
   // پہلا مرحلہ: ہر قطار کی اونچائی ناپنا اور صفحات میں بانٹنا
@@ -340,12 +340,14 @@ async function buildBooksPdf(list: Book[], groupByCategory: boolean): Promise<Bl
       book.price ? Number(book.price).toLocaleString("en-US") : "-",
       book.stock !== undefined && book.stock !== null ? String(book.stock) : "-",
     ];
+    const onSale = isOnSale(book);
     const cells = texts.map((text, ci) => {
       mctx.font = ci === 1 ? FONT_BOLD : FONT;
+      if (ci === 4 && onSale) return [Number(effectivePrice(book)).toLocaleString("en-US"), `${salePercent(book)}% رعایت`];
       return COLS[ci].align === "center" ? [text] : wrapCanvasText(mctx, text, COLS[ci].w - PAD * 2);
     });
     const maxLines = Math.max(...cells.map((c) => c.length));
-    items.push({ kind: "book", cells, h: maxLines * LINE_H + ROW_PAD_Y * 2 });
+    items.push({ kind: "book", cells, h: maxLines * LINE_H + ROW_PAD_Y * 2, sale: onSale });
   });
 
   const pages: Row[][] = [];
@@ -398,6 +400,11 @@ async function buildBooksPdf(list: Book[], groupByCategory: boolean): Promise<Bl
         W / 2,
         cy + 100
       );
+      if (list.some((b) => isOnSale(b))) {
+        ctx.fillStyle = "#be123c";
+        ctx.font = `bold 26px ${family}`;
+        ctx.fillText("🔥 سرخ قیمت والی کتابوں پر رعایت جاری ہے (قیمت رعایت کے بعد کی ہے)", W / 2, cy + 132);
+      }
       cy += TITLE_BLOCK_H;
     }
 
@@ -449,8 +456,8 @@ async function buildBooksPdf(list: Book[], groupByCategory: boolean): Promise<Bl
         ctx.strokeStyle = "#cbd5e1";
         ctx.strokeRect(rx - col.w, cy, col.w, row.h);
 
-        ctx.fillStyle = "#111827";
-        ctx.font = ci === 1 ? FONT_BOLD : FONT;
+        ctx.fillStyle = ci === 4 && row.sale ? "#be123c" : "#111827";
+        ctx.font = ci === 1 || (ci === 4 && row.sale) ? FONT_BOLD : FONT;
         row.cells[ci].forEach((line, li) => {
           const ly = cy + ROW_PAD_Y + li * LINE_H + LINE_H / 2;
           if (col.align === "center") {
@@ -830,11 +837,17 @@ function BooksPageInner() {
 
   const fetchBooks = async () => {
     loadRestock();
-    setLoaded(false);
-    const { data, error } = await supabase
-      .from("books")
-      .select("*")
-      .order("id", { ascending: true });
+    // پہلے محفوظ کتابیں فوراً دکھائیں، نئی پیچھے سے آ کر بدل دیں گی
+    const cached = cacheGet<Book[]>("maktaba-oc-books");
+    if (cached && cached.v.length > 0) {
+      setBooks((prev) => (prev.length > 0 ? prev : cached.v));
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+    const { data, error } = await fetchAllRows<Book>((a, b) =>
+      supabase.from("books").select("*").order("id", { ascending: true }).range(a, b)
+    );
 
     if (error || !data) {
       // آف لائن: آخری بار محفوظ کتب دکھائیں
@@ -863,10 +876,9 @@ function BooksPageInner() {
             return unique ? supabase.from("books").update({ slug: unique }).eq("id", b.id) : null;
           })
         );
-        const { data: refreshed } = await supabase
-          .from("books")
-          .select("*")
-          .order("id", { ascending: true });
+        const { data: refreshed } = await fetchAllRows<Book>((a, b) =>
+          supabase.from("books").select("*").order("id", { ascending: true }).range(a, b)
+        );
         if (refreshed) setBooks(refreshed as Book[]);
       }
     }
@@ -1824,7 +1836,11 @@ ${itemsList}
           <td style="padding:8px;border:1px solid #ccc;">${escapeHtml(book.title)}</td>
           <td style="padding:8px;border:1px solid #ccc;">${escapeHtml(book.author)}</td>
           <td style="padding:8px;border:1px solid #ccc;">${escapeHtml(book.category)}</td>
-          <td style="padding:8px;border:1px solid #ccc;text-align:center;">${book.price || "-"}</td>
+          <td style="padding:8px;border:1px solid #ccc;text-align:center;">${
+            isOnSale(book)
+              ? `<s style="color:#94a3b8">${book.price}</s><br/><b style="color:#be123c">${effectivePrice(book)}</b><br/><span style="color:#be123c;font-size:11px;font-weight:bold">${salePercent(book)}% رعایت</span>`
+              : book.price || "-"
+          }</td>
           <td style="padding:8px;border:1px solid #ccc;text-align:center;">${book.stock ?? "-"}</td>
         </tr>`;
       })
@@ -1846,6 +1862,7 @@ ${itemsList}
         <body>
           <h1>مكتبہ الزھراء</h1>
           <p>فہرست کتب — کل ${booksForPdf.length} کتابیں</p>
+          ${booksForPdf.some((b) => isOnSale(b)) ? '<p style="color:#be123c;font-weight:bold">🔥 سرخ قیمت والی کتابوں پر رعایت جاری ہے</p>' : ""}
           <table>
             <thead>
               <tr>

@@ -95,3 +95,21 @@ export function writeQueue(q: QueuedInvoice[]) {
     localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
   } catch {}
 }
+
+// سپابیس ایک بار میں 1000 قطاریں دیتا ہے؛ اس سے زیادہ ہوں تو باقی صفحے بھی لے آئیں (سب ایک ساتھ)
+export async function fetchAllRows<T>(
+  build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  pageSize = 1000
+): Promise<{ data: T[] | null; error: { message: string } | null }> {
+  const first = await build(0, pageSize - 1);
+  if (first.error || !first.data) return first;
+  if (first.data.length < pageSize) return first;
+  let all = first.data;
+  for (let from = pageSize; ; from += pageSize) {
+    const r = await build(from, from + pageSize - 1);
+    if (r.error || !r.data) return r;
+    all = all.concat(r.data);
+    if (r.data.length < pageSize) break;
+  }
+  return { data: all, error: null };
+}
