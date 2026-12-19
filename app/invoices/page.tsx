@@ -1222,7 +1222,7 @@ export default function InvoicesPage() {
         </div>
 
         <div class="footer-note">
-          (Computer Software developed by Maktaba Al-Zahra. Ph: 0305-5232889 | SMS: 0320-9398989)
+          (Computer Software developed by SM. Ph: 0320-9398989)
         </div>
       </div>`;
   };
