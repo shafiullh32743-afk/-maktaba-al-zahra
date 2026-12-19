@@ -962,8 +962,12 @@ export default function InvoicesPage() {
       }
       inserted = true;
 
-      if (selectedItems.length > 0) {
-        for (const item of selectedItems) {
+      const itemsToSave =
+        deliveryAmt > 0
+          ? [...selectedItems, { book_id: null, manual: true, title: deliveryName, quantity: 1, unit_price: deliveryAmt, total_price: deliveryAmt } as (typeof selectedItems)[number]]
+          : selectedItems;
+      if (itemsToSave.length > 0) {
+        for (const item of itemsToSave) {
           const { error: itemErr } = await supabase.from("invoice_items").insert({
             invoice_id: newInvoice.id,
             book_id: item.book_id,
@@ -1118,7 +1122,9 @@ export default function InvoicesPage() {
 
   const buildInvoiceHtml = (invoice: Invoice, allItems: LineItem[]) => {
     const isDel = (it: LineItem) => isDeliveryName(it.item_title || it.books?.title);
-    const delName = DELIVERY_OPTIONS.find((o) => o.ur === (allItems.find(isDel)?.item_title || ""))?.en || "Delivery Charges";
+    const delFound = allItems.find(isDel);
+    const delOpt = DELIVERY_OPTIONS.find((o) => o.ur === (delFound?.item_title || delFound?.books?.title || "")) || DELIVERY_OPTIONS[0];
+    const delName = `${delOpt.en} (${delOpt.ur})`;
     const items = allItems.filter((it) => !isDel(it));
     const deliveryTotal = allItems.filter(isDel).reduce((sum, it) => sum + (Number(it.total_price) || 0), 0);
     const cust = getCustomerInfo(invoice);
@@ -1216,7 +1222,7 @@ export default function InvoicesPage() {
         </div>
 
         <div class="footer-note">
-          (Computer Software developed by Maktaba Al-Zahra. Ph: 0305-5232889)
+          (Computer Software developed by Maktaba Al-Zahra. Ph: 0305-5232889 | SMS: 0320-9398989)
         </div>
       </div>`;
   };

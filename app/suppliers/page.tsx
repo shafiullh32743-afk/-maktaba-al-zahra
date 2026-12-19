@@ -657,7 +657,7 @@ export default function SuppliersPage() {
               <div class="grand-total"><span>Total Quantity:</span><span>${totalQty}</span></div>
             </div>
             <div class="sign-row"><span>Prepared by (Shafi)</span><span>Supplier Signature</span></div>
-            <div class="footer-note">(Computer Software developed by Maktaba Al-Zahra. Ph: 0305-5232889)</div>
+            <div class="footer-note">(Computer Software developed by Maktaba Al-Zahra. Ph: 0305-5232889 | SMS: 0320-9398989)</div>
           </div>`;
   };
 
